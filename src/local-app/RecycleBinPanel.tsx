@@ -16,14 +16,15 @@ import type {RecycleBinItem,RecycleBinSummary,RecyclePurgePlan} from './recycleB
 import './recycle-bin.css';
 
 const size=(bytes:number)=>formatStorageSize(bytes,getUiLocale());
+const limitHelp='离开输入框时自动保存。低于已用容量时，可能永久清理最早的符合条件的生产单。';
 
 interface Props{revision:unknown;targetKey?:string;onResolved?:(key:string)=>void;onChanged?:()=>void;onStateChange?:(state:{busy:boolean;dirty:boolean})=>void;onClose:()=>void;returnFocusRef:RefObject<HTMLElement|null>;embedded?:boolean;}
 
 export function RecycleBinDialog({revision,targetKey,onResolved,onChanged,onStateChange,onClose,returnFocusRef,embedded=false}:Props){
  const[summary,setSummary]=useState<RecycleBinSummary|null>(null),[draft,setDraft]=useState('5'),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[purge,setPurge]=useState<RecycleBinItem|null>(null),[recoveryBusy,setRecoveryBusy]=useState(false);
- const[policyOpen,setPolicyOpen]=useState(false);
+ const[policyOpen,setPolicyOpen]=useState(false),[limitHelpOpen,setLimitHelpOpen]=useState(false);
  const [limitError,setLimitError]=useState('');
- const limitHintId=useId(),limitErrorId=useId();
+ const limitInputId=useId(),limitHintId=useId(),limitErrorId=useId();
  const [selected,setSelected]=useState<ReadonlySet<string>>(()=>new Set()),[batch,setBatch]=useState<{mode:'restore'|'purge';items:RecycleBinItem[]}|null>(null);
  const selectedItems=summary?.items.filter(item=>selected.has(item.episodeId))??[];
  const dirty=!!summary&&Math.round(Number(draft)*1e9)!==summary.limitBytes;
@@ -79,12 +80,15 @@ export function RecycleBinDialog({revision,targetKey,onResolved,onChanged,onStat
     <section className="recycle-bin-settings" aria-label={uiText('回收站设置')}>
      <div className="recycle-bin-capacity"><span className="recycle-bin-capacity-label">{uiText('已用')}<Tooltip title={uiText('移入或保存上限时检查容量，超限按最早安全项清理。刚移入、单项超限、共享、未登记、离线及变化文件保留。')} isOpen={policyOpen} onOpenChange={setPolicyOpen} className="dan-ui dan-ui-tooltip"><Button size="sm" color="tertiary" className="recycle-bin-policy-button" iconLeading={Info} aria-label={uiText('清理规则说明')} onPress={()=>setPolicyOpen(true)} onKeyDown={event=>{if(event.key==='Escape'&&policyOpen){event.preventDefault();setPolicyOpen(false);}}}/></Tooltip></span><strong>{size(summary.usedBytes)} <span>/ {new Intl.NumberFormat(getUiLocale(),{maximumFractionDigits:2}).format(summary.limitBytes/1e9)} GB</span></strong><meter aria-label={uiText('回收站已用容量')} value={summary.usedBytes} min={0} max={Math.max(summary.usedBytes,summary.limitBytes)} high={summary.limitBytes*.85} optimum={0}/></div>
      <div className="recycle-bin-limit">
-      <label>{uiText('容量上限')}<span><input name="limitGb" type="number" inputMode="decimal" min="0.1" max="1000" step="0.1" required value={draft}
+      <div className="recycle-bin-limit-row">
+       <span className="recycle-bin-capacity-label"><label htmlFor={limitInputId}>{uiText('容量上限')}</label><Tooltip title={uiText(limitHelp)} isOpen={limitHelpOpen} onOpenChange={setLimitHelpOpen} className="dan-ui dan-ui-tooltip"><Button size="sm" color="tertiary" className="recycle-bin-policy-button" iconLeading={Info} aria-label={uiText('容量上限说明')} aria-expanded={limitHelpOpen} onPress={()=>setLimitHelpOpen(true)} onKeyDown={event=>{if(event.key==='Escape'&&limitHelpOpen){event.preventDefault();setLimitHelpOpen(false);}}}/></Tooltip></span>
+       <span><input id={limitInputId} name="limitGb" type="number" inputMode="decimal" min="0.1" max="1000" step="0.1" required value={draft}
        readOnly={busy||recoveryBusy} aria-invalid={limitError?true:undefined} aria-describedby={limitError?`${limitHintId} ${limitErrorId}`:limitHintId}
        onChange={event=>{setDraft(event.target.value);setLimitError('');setError('');setNotice('');}}
        onBlur={event=>saveLimit(event.currentTarget)}
-       onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();saveLimit(event.currentTarget);}}}/> GB</span></label>
-      <small id={limitHintId}>{uiText('离开输入框时自动保存。低于已用容量时，可能永久清理最早的符合条件的生产单。')}</small>
+       onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();saveLimit(event.currentTarget);}}}/> GB</span>
+      </div>
+      <span id={limitHintId} hidden>{uiText(limitHelp)}</span>
       {limitError&&<small id={limitErrorId} role="alert" className="recycle-bin-error">{uiText(limitError)}</small>}
      </div>
     </section>

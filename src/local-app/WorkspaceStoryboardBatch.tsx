@@ -10,7 +10,7 @@ import {speechVoiceName} from './WorkspaceVoicePicker';
 import {WorkspaceNarrationToolbar} from './WorkspaceNarrationToolbar';
 import {useProductionServiceCatalog} from './useProductionServiceCatalog';
 import {readStoryboardSpeechDraft} from './storyboardSpeechDraft';
-import {readStoryboardVideoDraft} from './storyboardVideoDraft';
+import {readStoryboardVideoDraft,suanliSettingsForMode} from './storyboardVideoDraft';
 import type {VideoInputMaterial} from './WorkspaceVideoInputs';
 import {episodeVisualDefaults} from './workspaceVisualDefaults';
 import {StoryboardImageBatchSettings} from './StoryboardImageBatchSettings';
@@ -18,6 +18,7 @@ import {readStoryboardImageDraft} from './storyboardImageDraft';
 import {StoryboardVideoBatchSettings} from './StoryboardVideoBatchSettings';
 import {StoryboardBatchReviewDialog} from './StoryboardBatchReviewDialog';
 import {workspaceStoryboardProgress} from './workspaceStoryboardProgress';
+import {matchesProductionService} from './productionModelSelection';
 import './storyboard-batch.css';
 
 type Selection={selected:ReadonlySet<string>;eligible:ReadonlySet<string>;disabled:boolean;onToggle:(id:string)=>void;onSelectAll:(checked:boolean)=>void};
@@ -49,11 +50,16 @@ export function WorkspaceStoryboardBatch({workspace,materials,disabled,visibleIn
  const savedImage=episodeVisualDefaults(workspace.id,'image') as {imageSelection?:StoryboardImageSettings['selection'];settings?:StoryboardImageSettings['settings']};
  const imageCommon=draftImage??{selection:Object.hasOwn(savedImage,'imageSelection')?savedImage.imageSelection:workspace.visualConfiguration?.imageSelection,settings:savedImage.settings};
  const videoServices=catalog.catalog?.groups.find(g=>g.capability==='video')?.services.filter(service=>service.mode==='generation')??[];
- const savedVideo=episodeVisualDefaults(workspace.id,'video') as {videoSelection?:StoryboardVideoSettings['selection'];videoSettings?:StoryboardVideoSettings['videoSettings'];videoResolution?:string;firstFrameFit?:StoryboardVideoSettings['firstFrameFit'];videoModeId?:string};
- const inheritedSelection=Object.hasOwn(savedVideo,'videoSelection')?savedVideo.videoSelection:workspace.visualTargets?.find(target=>target.defaultSelection)?.defaultSelection;
+ const savedVideo=episodeVisualDefaults(workspace.id,'video') as {videoSelection?:StoryboardVideoSettings['selection'];videoSettings?:StoryboardVideoSettings['videoSettings'];videoResolution?:string;suanliSettings?:StoryboardVideoSettings['suanliSettings'];firstFrameFit?:StoryboardVideoSettings['firstFrameFit'];videoModeId?:string};
+ const targetSelection=workspace.visualTargets?.find(target=>target.defaultSelection&&target.defaultSelection.routing!=='suanli-pool')?.defaultSelection;
+ const inheritedSelection=Object.hasOwn(savedVideo,'videoSelection')&&savedVideo.videoSelection?.routing!=='suanli-pool'?savedVideo.videoSelection:targetSelection;
+ const advancedSuanli=inheritedSelection?.provider==='suanli'&&videoServices.some(service=>matchesProductionService(service,inheritedSelection)&&service.videoGenerationModes?.[inheritedSelection.model??'']?.some(mode=>mode.id!=='first-frame'));
+ // The backend filters reference-only settings per shot after it merges common and local overrides.
+ const suanliSettings=advancedSuanli?suanliSettingsForMode(savedVideo.suanliSettings,'references'):undefined;
  const videoCommon=draftVideo??{selection:inheritedSelection,
   ...(inheritedSelection?.provider==='bailian'&&savedVideo.videoSettings?{videoSettings:savedVideo.videoSettings}:{}),
   ...(inheritedSelection?.provider==='minimax'&&savedVideo.videoResolution?{videoResolution:savedVideo.videoResolution}:{}),
+  ...(suanliSettings?{suanliSettings}:{}),
   ...(savedVideo.firstFrameFit==='contain'||savedVideo.firstFrameFit==='cover'?{firstFrameFit:savedVideo.firstFrameFit}:{}),
   ...(typeof savedVideo.videoModeId==='string'?{videoMode:savedVideo.videoModeId}:{}),
  };
@@ -183,7 +189,7 @@ export function WorkspaceStoryboardBatch({workspace,materials,disabled,visibleIn
            <StoryboardImageBatchSettings value={imageCommon} services={imageServices} disabled={disabled||busy||unknown} onChange={setImage} onRefresh={catalog.refresh} refreshing={catalog.pending}/>,
            uiText('无法读取图片连接。'),uiText('核对图片生成'))}
           {(!retryKind||retryKind==='video')&&settingsSection('video',uiText('视频'),Video,
-           videoCommon.selection?.model?[videoCommon.selection.model,videoCommon.durationSeconds?uiText('{value0} 秒',{value0:videoCommon.durationSeconds}):'']:[uiText('选择{value0}模型',{value0:uiText('视频')})],
+           videoCommon.selection?.model?[videoCommon.selection.model,videoCommon.selection.routing==='suanli-pool'?uiText('共绩算力池自动调度'):'',videoCommon.durationSeconds?uiText('{value0} 秒',{value0:videoCommon.durationSeconds}):'']:[uiText('选择{value0}模型',{value0:uiText('视频')})],
            <StoryboardVideoBatchSettings value={videoCommon} services={videoServices} disabled={disabled||busy||unknown} onChange={setVideo} onRefresh={catalog.refresh} refreshing={catalog.pending}/>,
            uiText('无法读取视频连接。'),uiText('核对视频生成'))}
          </div>

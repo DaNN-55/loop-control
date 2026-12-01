@@ -5,7 +5,7 @@ import{bailianCredential}from'../worker/wanVideoProvider.js';
 import type{ConnectionProbe,ProbeResult}from'./connectionPorts.js';
 import{createManualVerificationFetcher,createProviderFetcher,isWorkspaceGenerationProvider,openAiImageAuthorizationIssue,providerNetworkAvailable,providerNetworkStatus,type ProviderNetworkConfiguration,type OnlineProvider}from'./providerNetwork.js';
 import{synthesizeVolcengineTts,parseVolcengineTtsAudio,type MediaFetcher}from'../worker/mediaProviders.js';
-const adapters:Partial<Record<OnlineProvider,[string,string]>>={deepseek:['deepseek_responses','https://api.deepseek.com'],volcengine:['seedance_video',videoProviders.volcengine.endpoint],minimax:['minimax_video',videoProviders.minimax.endpoint],kling:['kling_video',videoProviders.kling.endpoint],bailian:['wan_video','https://dashscope.aliyuncs.com'],openai:['openai_images','https://api.openai.com/v1'],pexels:['pexels_video','https://api.pexels.com'],freesound:['freesound_preview','https://freesound.org/apiv2'],volcengine_tts:['volcengine_tts','https://openspeech.bytedance.com/api/v3/tts/unidirectional/sse']};
+const adapters:Partial<Record<OnlineProvider,[string,string]>>={suanli:['suanli_h3_video',videoProviders.suanli.endpoint],deepseek:['deepseek_responses','https://api.deepseek.com'],volcengine:['seedance_video',videoProviders.volcengine.endpoint],minimax:['minimax_video',videoProviders.minimax.endpoint],kling:['kling_video',videoProviders.kling.endpoint],bailian:['wan_video','https://dashscope.aliyuncs.com'],openai:['openai_images','https://api.openai.com/v1'],pexels:['pexels_video','https://api.pexels.com'],freesound:['freesound_preview','https://freesound.org/apiv2'],volcengine_tts:['volcengine_tts','https://openspeech.bytedance.com/api/v3/tts/unidirectional/sse']};
 // Endpoint/credential qualification only. A successful model task remains a separate gate.
 export function createProviderProbe(config:ProviderNetworkConfiguration,transport?:MediaFetcher,readOnly?:Partial<Record<OnlineProvider,ProviderNetworkConfiguration>>,options:{manualVerification?:boolean;workspaceGenerationFromConnections?:boolean;workspaceSpeechFromConnections?:boolean}={}):ConnectionProbe{
  const policyFor=(provider:string)=>readOnly?.[provider as OnlineProvider]??config;
@@ -21,7 +21,7 @@ export function createProviderProbe(config:ProviderNetworkConfiguration,transpor
  async function verify(input:Parameters<ConnectionProbe['verify']>[0],sender=transport):Promise<ProbeResult['outcome']>{
 
   const provider=input.provider as OnlineProvider,expected=adapters[provider];
-  if(!expected||!(input.adapter===expected[0]||provider==='openai'&&input.adapter==='openai_responses')||input.endpoint!==expected[1]||!input.secret.trim()||!statusFor(input.provider).available)return'retryable';
+  if(!expected||!(input.adapter===expected[0]||provider==='openai'&&input.adapter==='openai_responses')||provider!=='suanli'&&input.endpoint!==expected[1]||!input.secret.trim()||!statusFor(input.provider).available)return'retryable';
   let outcome:'verified'|'invalid'|'retryable'='retryable';
   const classifyResponse=async(r:Response)=>{outcome=await classify(provider,r,input.adapter==='openai_responses'?'text':'gpt-image-2');return outcome==='verified';};
   const manual=manualVerification(provider)?createManualVerificationFetcher(provider,sender):undefined;
@@ -29,7 +29,8 @@ export function createProviderProbe(config:ProviderNetworkConfiguration,transpor
   try{
    if(provider==='volcengine_tts'){await synthesizeVolcengineTts({apiKey:input.secret,fetcher,model:'seed-tts-2.0',text:'这是一条测试。',voice:{languageCode:'zh-CN',name:'zh_female_vv_uranus_bigtts',speakingRate:1}});return outcome;}
    let url:string,headers:Record<string,string>={};
-   if(isVideoProvider(provider)){url=videoEndpoint(provider,input.secret)+(provider==='volcengine'?'/contents/generations/tasks':provider==='minimax'?'/v2/query/video_generation':'/v1/videos/image2video')+(provider==='kling'?'?pageNum=1&pageSize=1':'?page_num=1&page_size=1');headers.Authorization=videoAuthorization(provider,input.secret);}
+   if(provider==='suanli'&&videoEndpoint(provider,input.secret)!==input.endpoint)return 'retryable';
+   if(isVideoProvider(provider)){url=videoEndpoint(provider,input.secret)+(provider==='volcengine'?'/contents/generations/tasks':provider==='minimax'||provider==='suanli'?'/v2/query/video_generation':'/v1/videos/image2video')+(provider==='kling'?'?pageNum=1&pageSize=1':'?page_num=1&page_size=1');headers.Authorization=videoAuthorization(provider,input.secret);}
    else if(provider==='bailian'){const credential=bailianCredential(input.secret);url=credential.origin+'/api/v1/models?model=wan2.6-i2v-flash&page_no=1&page_size=20';headers.Authorization='Bearer '+credential.apiKey;}
    else if(provider==='deepseek'){url='https://api.deepseek.com/models';headers.Authorization='Bearer '+input.secret;}
    else if(provider==='openai'){url='https://api.openai.com/v1/models'+(input.adapter==='openai_responses'?'':'/gpt-image-2');headers.Authorization='Bearer '+input.secret;}
@@ -45,7 +46,7 @@ async function classify(provider:OnlineProvider,r:Response,openaiModel:string):P
  try{
   if(provider==='volcengine_tts'){const bytes=parseVolcengineTtsAudio(await r.text());return bytes.length>=3&&(Buffer.from(bytes.subarray(0,3)).toString()==='ID3'||bytes[0]===0xff&&(bytes[1]&0xe0)===0xe0)?'verified':'retryable';}
   const body=await r.json();
-  if(provider==='volcengine'||provider==='minimax')return Array.isArray(body.items)?'verified':'retryable';
+  if(provider==='volcengine'||provider==='minimax'||provider==='suanli')return Array.isArray(body.items)?'verified':'retryable';
   if(provider==='kling')return body.code===0&&Array.isArray(body.data)?'verified':body.code===1002||body.code===1003?'invalid':'retryable';
   if(provider==='bailian')return Array.isArray(body.output?.models)&&body.output.models.some((m:{model?:string})=>m.model==='wan2.6-i2v-flash')?'verified':'retryable';
   if(provider==='deepseek')return Array.isArray(body.data)&&body.data.some((m:{id?:string})=>(deepSeekLanguageModels as readonly string[]).includes(m.id??''))?'verified':'retryable';

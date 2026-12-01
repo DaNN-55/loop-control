@@ -1,3 +1,5 @@
+import {requireWorkspaceCutFrame} from './workspaceCutFrame.js';
+import {suanliVideoSettingsProblem,type SuanliVideoSettings} from '../suanliVideoSettings.js';
 import {resolvePromptReferences} from '../promptReferences.js';
 import type {PoolClient} from 'pg';
 import {relative} from 'node:path';
@@ -76,10 +78,15 @@ export async function resolveWorkspaceVideoRequest(c:PoolClient,root:string,row:
  const provider=resolved.selection.provider,videoSettings=provider==='bailian'?(data.videoSettings??defaultWanModelSettings(resolved.selection.model!)):undefined;
  if(phase!=='confirmation'){
   const config=resolved.execution;
-  if(!config.credential_ref||!(provider==='bailian'&&config.executor.adapter==='wan_video'||isVideoProvider(provider)&&config.executor.adapter===videoProviders[provider].adapter))throw new ConfigurationError(409,'请为当前镜头选择既有视频连接。');
+  if((!config.credential_ref&&resolved.selection.routing!=='suanli-pool')||!(provider==='bailian'&&config.executor.adapter==='wan_video'||isVideoProvider(provider)&&config.executor.adapter===videoProviders[provider].adapter))throw new ConfigurationError(409,'请为当前镜头选择既有视频连接。');
   if(data.videoSettings!==undefined&&(provider!=='bailian'||!isWanGenerationSettings(data.videoSettings)||Object.keys(data.videoSettings).some(key=>!['resolution','audio','promptExtend','shotType','watermark','negativePrompt','seed'].includes(key))))throw new ConfigurationError(400,'视频参数无效或不适用于当前模型。');
   if(provider==='bailian'){const problem=wanVideoSettingsError(resolved.selection.model!,videoSettings);if(problem)throw new ConfigurationError(400,problem);}
   if(data.firstFrameFit!==undefined&&!['contain','cover'].includes(String(data.firstFrameFit)))throw new ConfigurationError(400,'首帧构图无效。');
+ }
+ const suanliSettings=data.suanliSettings as SuanliVideoSettings|undefined;
+ if(suanliSettings!==undefined){
+  const problem=provider==='suanli'?suanliVideoSettingsProblem(suanliSettings):'所选模型不支持共绩 H3 参数。';
+  if(problem)throw new ConfigurationError(400,problem);
  }
  let videoResolution:string|undefined;
  try{if(provider==='minimax')videoResolution=minimaxVideoResolution(resolved.selection.model!,data.videoResolution??'768P');else if(data.videoResolution!==undefined)throw Error('所选模型不支持 MiniMax 分辨率设置。');}catch(error){throw new ConfigurationError(400,error instanceof Error?error.message:'视频分辨率无效。');}
@@ -93,9 +100,15 @@ export async function resolveWorkspaceVideoRequest(c:PoolClient,root:string,row:
   if(phase==='queue'&&(!Number.isSafeInteger(data.reservationCents)||Number(data.reservationCents)<1||Number(data.reservationCents)>100000))throw new ConfigurationError(400,'请填写本次费用预留。');
  }
  const visual=await resolveWorkspaceVideoInputs(c,root,row.episode_id,data,resolved);
+ const explicitCutFrame=Object.hasOwn(data,'cutFrameBindingId'),first=visual.frozen.find(input=>input.role==='firstFrame');
+ if(explicitCutFrame&&(provider!=='suanli'||visual.advanced||!first||first.materialRevisionId!==data.firstFrameMaterialRevisionId))throw new ConfigurationError(400,'切出帧仅用于共绩 H3 的仅首帧模式。');
+ const cutFrameBinding=explicitCutFrame&&first?await requireWorkspaceCutFrame(c,root,row,project,clip,data.cutFrameBindingId,first.materialRevisionId):undefined;
  if(phase!=='confirmation'&&data.firstFrameFit!==undefined&&!visual.frozen.some(input=>input.role==='firstFrame'))throw new ConfigurationError(400,'当前生成模式不使用首帧构图。');
- let referencePrompt:string;try{referencePrompt=resolvePromptReferences(prompt,data.promptReferences,visual.frozen.map(input=>({materialRevisionId:input.materialRevisionId,kind:input.role==='referenceVideos'?'video':'image',name:input.name,role:input.role})),{provider,characterOrder:visual.mode.characterOrder,referenceMode:visual.mode.id==='references'});}catch(error){throw new ConfigurationError(400,(error as Error).message);}
+ if(suanliSettings?.referenceImageSize!==undefined&&visual.mode.id!=='references')throw new ConfigurationError(400,'参考图尺寸仅适用于参考素材模式。');
+ if(provider==='suanli'&&(!Number.isInteger(providerSeconds)||providerSeconds<bounds.min||providerSeconds>bounds.max))throw new ConfigurationError(400,`共绩 H3 请求时长须为 ${bounds.min}～${bounds.max} 秒的整数。`);
+ if(mainVoice.windowDurationSeconds!==null&&suanliSettings?.frames!==undefined&&suanliSettings.frames/24+1e-6<targetSeconds)throw new ConfigurationError(400,'指定帧数短于已采用的主声窗口。');
+ let referencePrompt:string;try{referencePrompt=resolvePromptReferences(prompt,data.promptReferences,visual.frozen.map(input=>({materialRevisionId:input.materialRevisionId,kind:input.role==='referenceVideos'?'video':input.role==='referenceAudios'?'audio':'image',name:input.name,role:input.role,includeSourceAudio:input.includeSourceAudio})),{provider,characterOrder:visual.mode.characterOrder,referenceMode:visual.mode.id==='references'});}catch(error){throw new ConfigurationError(400,(error as Error).message);}
  const actualPrompt=creativeMediaPrompt(referencePrompt,creativeContext.accountRules,creativeContext.seriesRules);
  if(phase!=='confirmation'&&actualPrompt.length>(resolved.choice.constraints.prompt?.maxLength??1500))throw new ConfigurationError(400,'动作描述与账号、系列规则合并后过长，请精简后提交。');
- return{context,creativeContext,resolved,visual,mainVoice,targetSeconds,providerSeconds,actualPrompt,videoSettings,videoResolution,prompt};
+ return{context,creativeContext,resolved,visual,mainVoice,targetSeconds,providerSeconds,actualPrompt,videoSettings,videoResolution,suanliSettings,prompt,cutFrameBinding};
 }

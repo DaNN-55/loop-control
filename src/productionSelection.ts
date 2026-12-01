@@ -7,4 +7,6 @@ export interface ProductionSelection {
  model?:string;
  preset?:string;
  connectionVersionId?:string;
+ /** Explicit Suanli H3 Turbo pool intent; never combined with a connection version. */
+ routing?:'suanli-pool';
 }

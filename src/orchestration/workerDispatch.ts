@@ -34,7 +34,7 @@ export interface WorkerDispatchExecutor {
 export function createWorkerTaskConsumer(options: WorkerDispatchOptions, executor: WorkerDispatchExecutor, onAvailable: () => void) {
   if (!Number.isSafeInteger(options.concurrency) || options.concurrency <= 0) throw new Error("Worker concurrency must be a positive integer.");
   const active = new Set<Promise<void>>();
-  const capacity = Number((options.environment ?? process.env).CODEX_WORKER_CAPACITY ?? "2");
+  const capacity = Number((options.environment ?? process.env).CODEX_WORKER_CAPACITY ?? options.concurrency);
   if (!Number.isSafeInteger(capacity) || capacity <= 0) throw new Error("Worker capacity must be a positive integer.");
   let prepared = false;
   let scanning: Promise<void> | undefined;

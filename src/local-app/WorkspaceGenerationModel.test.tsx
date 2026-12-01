@@ -2,6 +2,8 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {WorkspaceGenerationModel} from './WorkspaceGenerationModel';
+import {StoryboardVideoBatchSettings} from './StoryboardVideoBatchSettings';
+import {workspaceVideoCallSummary} from './workspaceVideoCallSummary';
 import {registeredAdapters} from '../worker/registeredAdapters';
 import type {ProductionService} from '../connections/serviceCatalog';
 const minimax={...registeredAdapters.productionChoices().find(c=>c.provider==='minimax')!,authenticationType:'api_key',connectionId:'connection-mini',status:'verified',unavailableReason:null,id:'mini',provider:'minimax',adapter:'minimax_video',capability:'video',mode:'generation',connectionVersionId:'mini-v',connectionName:'工作室 MiniMax',connectionVersion:4,executable:true,models:['MiniMax-H3','MiniMax-H3-Lite']};
@@ -36,6 +38,30 @@ it('distinguishes two connections within a provider instead of merging identical
  expect(options[1].textContent).toContain('备用连接 · v1');
  await userEvent.click(options[1]);expect(change).toHaveBeenCalledWith('mini-b:MiniMax-H3-Lite');
 });
+it('offers pool routing alongside the inherited manual H3 in batch settings',async()=>{
+ const h3=registeredAdapters.productionChoices().find(c=>c.adapter==='suanli_h3_video')!,model='MiniMax-H3-Turbo';
+ const manual={...minimax,...h3,id:'manual-h3',models:[model],connectionVersionId:'manual',connectionName:'固定实例'} as ProductionService;
+ const pool={...manual,id:'suanli-pool',routing:'suanli-pool',connectionId:null,connectionVersionId:null,connectionVersion:null,connectionName:null} as ProductionService;
+ const inherited={capability:'video' as const,provider:h3.provider,adapter:h3.adapter,model,connectionVersionId:'manual'};
+ const change=vi.fn();
+ const props={value:{selection:inherited},services:[pool,manual],disabled:false,onChange:change,onRefresh:vi.fn(),refreshing:false};
+ const view=render(<StoryboardVideoBatchSettings {...props}/>);
+ await userEvent.click(screen.getByRole('button',{name:'本次视频连接与模型'}));
+ const option=screen.getByRole('menuitemradio',{name:`${model} · 共绩算力池自动调度`});
+ expect(option.getAttribute('aria-checked')).toBe('false');
+ expect(screen.getByRole('menuitemradio',{name:model}).getAttribute('aria-checked')).toBe('true');
+ expect(change).not.toHaveBeenCalled();
+ await userEvent.click(option);
+ const selection=change.mock.calls[0][0].selection;
+ expect(selection).toEqual({capability:'video',provider:h3.provider,adapter:h3.adapter,model,routing:'suanli-pool'});
+ const summary=workspaceVideoCallSummary({resolved:{selection,choice:{label:h3.label},connection:undefined},providerSeconds:5,visual:{mode:{id:'text',label:'纯文本生成',inputs:{}},advanced:true,frozen:[],referenceVideoSeconds:0,referenceVideoDurations:[]},videoResolution:undefined,videoSettings:undefined,suanliSettings:undefined,actualPrompt:'向前推进'},5,undefined);
+ expect(summary.connection).toBe('共绩算力池 · 派发时分配可用实例');
+ view.rerender(<StoryboardVideoBatchSettings {...props} services={[{...pool,executable:false},manual]}/>);
+ await userEvent.click(screen.getByRole('button',{name:'本次视频连接与模型'}));
+ expect(screen.queryByRole('menuitemradio',{name:/算力池/})).toBeNull();
+ expect(screen.getByRole('menuitemradio',{name:model})).toBeTruthy();
+});
+
 it('refreshes the catalog without losing the open menu or keyboard focus',async()=>{
  const refresh=vi.fn(),props={compact:true,kind:'视频' as const,services,selection,onChange:vi.fn(),onRefresh:refresh};
  const view=render(<WorkspaceGenerationModel {...props}/>);fireEvent.click(screen.getByRole('button',{name:'视频连接与模型'}));

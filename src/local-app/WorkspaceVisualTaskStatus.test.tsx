@@ -3,6 +3,7 @@ import {afterEach,it,expect,vi} from 'vitest';
 import {WorkspaceVisualPreparation} from './WorkspaceVisualPreparation';
 import type {ProductionWorkspace} from '../productionWorkspace';
 import {WorkspaceVisualTaskStatus} from './WorkspaceVisualTaskStatus';
+import {attachNativeSurface} from './nativeSurface';
 import type {WorkspaceVisualTask} from '../workspaceVisualCandidates';
 const base={id:'workspace',episodeId:'episode',revision:1,stale:false,project:{sha256:'project'},clips:[{id:'clip',itemId:'target',shotId:'shot',text:'镜头'}],visualCandidates:[],selectedImages:[]} as unknown as ProductionWorkspace;
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
@@ -133,4 +134,42 @@ it('shows a local rejection compactly and opens full details without growing the
  expect(screen.queryByText(/供应商已明确拒绝/)).toBeNull();fireEvent.keyDown(window,{key:'Escape'});
  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
  expect(document.activeElement).toBe(screen.getByRole('button',{name:'查看视频任务详情'}));
+});
+
+it('collapses a historical warning without changing its recovery state and can restore it',()=>{
+ const task={id:'rejected',taskId:'video-original',kind:'video' as const,status:'blocked',error:'供应商任务等待核对',canResume:true};
+ const workspace={...base,visualTasks:[task]};
+ const command=vi.fn(),onChange=vi.fn();
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({workspace})));
+ const view=render(<WorkspaceVisualPreparation workspace={workspace} command={command} onChange={onChange} materials={[]}/>);
+ fireEvent.click(screen.getByRole('button',{name:'收起任务提示'}));
+ expect(screen.queryByRole('button',{name:'查询原视频任务'})).toBeNull();
+ const restore=screen.getByRole('button',{name:'查看已收起的任务提示 (1)'});
+ expect(document.activeElement).toBe(restore);
+ fireEvent.click(restore);
+ expect(document.activeElement?.classList.contains('workspace-visual-results')).toBe(true);
+ expect(screen.getByRole('button',{name:'查询原视频任务'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'收起任务提示'}));
+ view.rerender(<WorkspaceVisualPreparation workspace={{...workspace,visualTasks:[{...task,error:'供应商返回新的错误'}]}} command={command} onChange={onChange} materials={[]}/>);
+ expect(screen.getByRole('alert').textContent).toContain('供应商返回新的错误');
+ expect(screen.queryByRole('button',{name:/查看已收起的任务提示/})).toBeNull();
+ expect(command).not.toHaveBeenCalled();expect(onChange).not.toHaveBeenCalled();
+});
+
+it('keeps task detail and its focus inside the native shadow surface',()=>{
+ const host=document.body.appendChild(document.createElement('div')),shadow=host.attachShadow({mode:'open'}),surface=shadow.appendChild(document.createElement('div')),root=surface.appendChild(document.createElement('div'));
+ const release=attachNativeSurface(surface,'/api/test');
+ try{
+  render(<WorkspaceVisualTaskStatus task={{id:'local',taskId:'local-task',status:'failed',error:'生成失败'}} label="视频" onResume={vi.fn()} onRefresh={vi.fn()} onReconcile={vi.fn()}/>,{container:root});
+  const trigger=within(root).getByRole('button',{name:'查看视频任务详情'});
+  trigger.focus();fireEvent.click(trigger);
+  const dialog=within(surface).getByRole('dialog',{name:'视频任务详情'});
+  expect(dialog.getRootNode()).toBe(shadow);
+  expect(document.body.querySelector('.workspace-task-detail')).toBeNull();
+  const close=within(dialog).getByRole('button',{name:'关闭视频任务详情'});
+  expect(shadow.activeElement).toBe(close);
+  fireEvent.click(close);
+  expect(within(surface).queryByRole('dialog')).toBeNull();
+  expect(shadow.activeElement).toBe(trigger);
+ }finally{cleanup();release();host.remove();}
 });

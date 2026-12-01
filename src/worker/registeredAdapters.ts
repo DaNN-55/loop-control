@@ -3,7 +3,7 @@ import {deepSeekFormatModels} from '../scriptFormat.js';
 import {wanReferenceModel,wanReferenceMode,wanVideoModel,wanVideoModels} from '../wanVideoModels.js';
 import {imageSizes,openAiImageModels,openAiEnhancedImageModels,openAiImageQualities} from '../imageGeneration.js';
 import type {VideoGenerationMode} from '../videoVisualInputs.js';
-import {klingOmniModel,videoProviders,minimaxVideoModels} from "./videoProviderCatalog.js";
+import {klingOmniModel,videoProviders,minimaxVideoModels,suanliVideoModel,suanliVideoDuration,suanliReferenceMedia} from "./videoProviderCatalog.js";
 export const executionPathKeys = ["external", "local", "manual"] as const;
 
 export type ExecutionPath = typeof executionPathKeys[number];
@@ -33,7 +33,7 @@ export function firstFrameVideoMode(limit?: ProductionServiceConstraints['firstF
 export interface ProductionServiceConstraints {
   prompt?: {maxLength: number};
   query?: {maxLength: number};
-  durationSeconds?: {min: number; max: number; integer: boolean};
+  durationSeconds?: {min: number; max: number; integer: boolean; default?:number};
   firstFrame?: {required: boolean; maxBytes: number; mimeTypes: readonly string[]};
   referenceImages?: {max: number; maxBytes: number; mimeTypes: readonly string[]};
   sizes?: readonly string[];
@@ -135,6 +135,16 @@ const seedanceModes=Object.fromEntries(videoProviders.volcengine.models.map((mod
 ] satisfies VideoGenerationMode[]]));
 const officialVideoModes:Record<string,Readonly<Record<string,readonly VideoGenerationMode[]>>> = {
  volcengine:seedanceModes,
+ suanli:{[suanliVideoModel]:[
+  firstFrameVideoMode(officialFirstFrame),
+  {id:'last-frame',label:'尾帧生成',inputs:{lastFrame:officialFrame}},
+  {id:'keyframes',label:'首尾帧生成',inputs:{firstFrame:officialFrame,lastFrame:officialFrame}},
+  {id:'text',label:'纯文本生成',inputs:{}},
+  {id:'references',label:'参考素材生成',allowInlineMp4:true,referenceVideoSource:'local',allowVideoSourceAudio:true,
+   maxReferences:suanliReferenceMedia.maxReferences,maxInputBytes:suanliReferenceMedia.maxInputBytes,inputs:{
+    referenceImages:suanliReferenceMedia.image,referenceVideos:suanliReferenceMedia.video,referenceAudios:suanliReferenceMedia.audio,
+   }},
+ ]},
  minimax:Object.fromEntries(videoProviders.minimax.models.map(model=>[model,[
   firstFrameVideoMode(officialFirstFrame),
   {id:'keyframes',label:'首尾帧生成',inputs:{firstFrame:officialFrame,lastFrame:officialFrame}},
@@ -155,8 +165,8 @@ const officialVideoModes:Record<string,Readonly<Record<string,readonly VideoGene
 };
 const legacyManifest: readonly RegisteredAdapterDefinition[] = [
   ...Object.entries(videoProviders).map(([provider, definition]): RegisteredAdapterDefinition => ({
-    production: [{capability: 'video', label: definition.label, mode: 'generation', inputModes: ['text', 'first_frame'], constraints: {prompt: {maxLength: 1500}, durationSeconds: {min: definition.minDuration, max: definition.maxDuration, integer: true}, firstFrame: officialFirstFrame, ...(provider==='kling'?{}:{resolutions: [provider === 'minimax' ? '768P' : '720p'], aspectRatios: ['adaptive']})}, ...(provider==='minimax'?{modelConstraints:Object.fromEntries(Object.entries(minimaxVideoModels).map(([model,profile])=>[model,{resolutions:profile.resolutions}]))}:{}),videoGenerationModes:officialVideoModes[provider]}],
-    provider, adapter: definition.adapter, executionPath: "external", connection: {kind: "owner_managed", type: provider+"_video_api", endpoint: definition.endpoint}, execution: {kind: "controlled_media", safetyLimit: 2},
+    production: [{capability: 'video', label: definition.label, mode: 'generation', inputModes: ['text','first_frame'], constraints: {prompt: {maxLength: 1500}, durationSeconds: {min: definition.minDuration, max: definition.maxDuration, integer: true, ...(provider==='suanli'?{default:suanliVideoDuration.default}:{})}, firstFrame: officialFirstFrame, ...(provider==='kling'||provider==='suanli'?{}:{resolutions: [provider === 'minimax' ? '768P' : '720p'], aspectRatios: ['adaptive']})}, ...(provider==='minimax'?{modelConstraints:Object.fromEntries(Object.entries(minimaxVideoModels).map(([model,profile])=>[model,{resolutions:profile.resolutions}]))}:{}),videoGenerationModes:officialVideoModes[provider]}],
+    provider, adapter: definition.adapter, executionPath: "external", connection: {kind: "owner_managed", type: provider+"_video_api", endpoint: definition.endpoint}, execution: {kind: "controlled_media", safetyLimit: provider==='suanli'?1:2},
     capabilities: ["a_roll_generation", "b_roll_generation"].map(capability => ({capability, configurationFields: ["credential_ref", "max_attempts"], modelCatalog: definition.models, presetCatalog: ["official-video-v1"]})),
   })),
   { production: [{capability: 'video', label: '百炼万相视频', mode: 'generation', inputModes: ['text', 'first_frame'], constraints: {prompt: {maxLength: 1500}, durationSeconds: {min: 2, max: 15, integer: true}, firstFrame: {required: true, maxBytes: 20*1024*1024, mimeTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/bmp']}, resolutions: ['720P','1080P'], aspectRatios: ['adaptive']}}], provider: "bailian", adapter: "wan_video", executionPath: "external", connection: { kind: "owner_managed", type: "bailian_video_api", endpoint: "https://dashscope.aliyuncs.com" }, execution: { kind: "controlled_media", safetyLimit: 2 }, capabilities: [

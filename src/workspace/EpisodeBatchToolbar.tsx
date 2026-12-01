@@ -1,4 +1,4 @@
-import {ChevronDown,Download,Trash2} from 'lucide-react';
+import {ChevronDown} from 'lucide-react';
 import {uiText} from '../i18n/ui';
 import {Button} from '../ui/dan-ui/components/base/buttons/button';
 import {Dropdown} from '../ui/dan-ui/components/base/dropdown/dropdown';
@@ -26,11 +26,10 @@ export function EpisodeBatchToolbar({selection,actions,onOpen,onClear}:{
  const handled=new Set([...reviewActions.map(action=>action.id),'publication-download','archive','unarchive','recycle']);
  const management=actions.filter(action=>!handled.has(action.id));
  const count=uiText('已选 {count} 张',{count:selection.length});
- const hasManagement=management.length>0;
+ const hasAdjustment=management.length>0||archive||unarchive;
  return <div className="episode-batch-toolbar episode-batch-selection-toolbar" role="group" aria-label={uiText('批量操作')}>
   <div className="episode-batch-selection-actions">
-   {showZip&&<Button size="sm" color="secondary" iconLeading={Download} onPress={()=>onOpen('publication-download')}>{uiText('下载发布 ZIP')}</Button>}
-   {(reviews.length>0||hasManagement||archive||unarchive||recycle)&&<Dropdown.Root>
+   {(reviews.length>0||hasAdjustment||showZip||recycle)&&<Dropdown.Root>
     <Button size="sm" color="tertiary" iconTrailing={ChevronDown}>{uiText('批量操作')}</Button>
     <Dropdown.Popover className="dan-ui product-ui episode-batch-action-popover" placement="bottom start">
      <Dropdown.Menu aria-label={uiText('批量操作')}>
@@ -39,22 +38,22 @@ export function EpisodeBatchToolbar({selection,actions,onOpen,onClear}:{
         <Dropdown.SectionHeader className="episode-batch-action-heading">{uiText('审批')}</Dropdown.SectionHeader>
         {reviews.map(action=><Dropdown.Item key={action.id} id={action.id} onAction={()=>onOpen(action.id)}>{uiText(action.label)}</Dropdown.Item>)}
        </Dropdown.Section>
-       {(hasManagement||archive||unarchive||recycle)&&<Dropdown.Separator/>}
+       {(hasAdjustment||showZip||recycle)&&<Dropdown.Separator/>}
       </>}
-      {hasManagement&&<Dropdown.Section>
-       {management.map(action=><Dropdown.Item key={action.id} id={action.id} onAction={()=>onOpen(action.id)}>{managementLabels[action.id]?uiText(managementLabels[action.id]):action.label}</Dropdown.Item>)}
-      </Dropdown.Section>}
-      {(archive||unarchive)&&<>
-       {hasManagement&&<Dropdown.Separator/>}
+      {hasAdjustment&&<>
        <Dropdown.Section>
+        <Dropdown.SectionHeader className="episode-batch-action-heading">{uiText('调整')}</Dropdown.SectionHeader>
+        {management.map(action=><Dropdown.Item key={action.id} id={action.id} onAction={()=>onOpen(action.id)}>{managementLabels[action.id]?uiText(managementLabels[action.id]):action.label}</Dropdown.Item>)}
         {archive&&<Dropdown.Item id="archive" onAction={()=>onOpen('archive')}>{uiText('归档')}</Dropdown.Item>}
         {unarchive&&<Dropdown.Item id="unarchive" onAction={()=>onOpen('unarchive')}>{uiText('取消归档')}</Dropdown.Item>}
        </Dropdown.Section>
+       {(showZip||recycle)&&<Dropdown.Separator/>}
       </>}
-      {recycle&&<>
-       {(hasManagement||archive||unarchive)&&<Dropdown.Separator/>}
-       <Dropdown.Item id="recycle" icon={Trash2} className="menu-item-danger" onAction={()=>onOpen('recycle')}>{uiText('移入回收站')}</Dropdown.Item>
+      {showZip&&<>
+       <Dropdown.Item id="publication-download" onAction={()=>onOpen('publication-download')}>{uiText('下载发布 ZIP')}</Dropdown.Item>
+       {recycle&&<Dropdown.Separator/>}
       </>}
+      {recycle&&<Dropdown.Item id="recycle" className="menu-item-danger" onAction={()=>onOpen('recycle')}>{uiText('移入回收站')}</Dropdown.Item>}
      </Dropdown.Menu>
     </Dropdown.Popover>
    </Dropdown.Root>}

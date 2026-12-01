@@ -9,23 +9,28 @@ export async function readLocalEpisode(pool:Pool,ownerId:string,episodeId:string
  return ownerTransaction(pool,ownerId,true,async client=>{
   const {rows:[row]}=await client.query('SELECT public.read_episode_production($1,$2) AS result',[episodeId,known]);if(!row.result||!mediaRoot)return row.result;
   const b=(await client.query(`SELECT local_identity.is_historical_episode($1) historical,
-   to_regclass('local_identity.episode_import_drafts') imports,to_regclass('local_identity.manual_script_review_drafts') manual_drafts`,[episodeId])).rows[0];
+   to_regclass('local_identity.episode_import_drafts') imports,to_regclass('local_identity.manual_script_review_drafts') manual_drafts,
+    to_regclass('local_identity.harness_handoffs') handoffs`,[episodeId])).rows[0];
+   const productionConfig=b?.handoffs?(await client.query(`SELECT to_jsonb(h)->'production_config' config
+    FROM local_identity.harness_handoffs h WHERE h.episode_id=$1 AND h.owner_id=$2`,[episodeId,ownerId])).rows[0]?.config:null;
+   const configHash=productionConfig==null?null:createHash('sha256').update(JSON.stringify(productionConfig)).digest('hex');
   let localAssetRoot='',localDirectoryPath='';try{const location=await resolveEpisodeStorageLocation(client,mediaRoot,episodeId);localAssetRoot=location.assetRoot;localDirectoryPath=location.directoryPath;}catch{/* An unauthorized/missing deployment never grants a fallback source root. */}
   const importedScript=b?.imports?await readImportedScript(client,ownerId,episodeId):null;
   const manualScriptReviewDraft=b?.manual_drafts?await readManualScriptReviewDraft(client,ownerId,episodeId):null;
   const importHash=importedScript?.version??'',draftVersion=manualScriptReviewDraft?.version??'none';
   const hash=createHash('sha256').update(localAssetRoot+localDirectoryPath+String(Boolean(b?.historical))).digest('hex');
-  return {...row.result,hashes:{...row.result.hashes,localAssetRoot:hash,importedScript:importHash,manualScriptReviewDraft:draftVersion},sections:{
+  return {...row.result,hashes:{...row.result.hashes,localAssetRoot:hash,importedScript:importHash,manualScriptReviewDraft:draftVersion,...(configHash?{productionConfig:configHash}:{})},sections:{
    ...row.result.sections,
    ...(known.localAssetRoot===hash?{}:{localAssetRoot,localDirectoryPath,historicalReadOnly:Boolean(b?.historical)}),
    ...(known.importedScript===importHash?{}:{importedScript}),
    ...(known.manualScriptReviewDraft===draftVersion?{}:{manualScriptReviewDraft}),
+    ...(configHash&&known.productionConfig!==configHash?{productionConfig}:{}),
   }};
  });
 }
-export async function findOwnedArtifact(pool:Pool,ownerId:string,id:string,mediaRoot?:string){
+export async function findOwnedArtifact(pool:Pool,ownerId:string,id:string,mediaRoot?:string,episodeIds?:readonly string[]){
  return ownerTransaction(pool,ownerId,true,async client=>{
-  const {rows:[artifact]}=await client.query(`SELECT a.episode_id,a.relative_path,a.sha256,a.file_size,local_identity.episode_asset_root(e.id) AS source_asset_root,coalesce(r.source_media_root,local_identity.media_deployment()->>'targetRoot') source_media_root,local_identity.media_deployment()->'sourceRoots' AS source_media_roots,local_identity.media_deployment()->>'targetRoot' AS expected_media_root FROM public.artifacts a JOIN public.episodes e ON e.id=a.episode_id JOIN public.account_blueprint_versions b ON b.id=e.blueprint_version_id LEFT JOIN local_identity.import_record r ON true JOIN public.account_memberships m ON m.account_id=e.account_id WHERE a.id=$1 AND m.user_id=$2 AND m.role='owner'`,[id,ownerId]);if(!artifact)return artifact;
+  const {rows:[artifact]}=await client.query(`SELECT a.episode_id,a.relative_path,a.sha256,a.file_size,local_identity.episode_asset_root(e.id) AS source_asset_root,coalesce(r.source_media_root,local_identity.media_deployment()->>'targetRoot') source_media_root,local_identity.media_deployment()->'sourceRoots' AS source_media_roots,local_identity.media_deployment()->>'targetRoot' AS expected_media_root FROM public.artifacts a JOIN public.episodes e ON e.id=a.episode_id JOIN public.account_blueprint_versions b ON b.id=e.blueprint_version_id LEFT JOIN local_identity.import_record r ON true JOIN public.account_memberships m ON m.account_id=e.account_id WHERE a.id=$1 AND m.user_id=$2 AND m.role='owner' AND ($3::uuid[] IS NULL OR a.episode_id=ANY($3))`,[id,ownerId,episodeIds??null]);if(!artifact)return artifact;
   const location=await resolveEpisodeStorageLocation(client,mediaRoot??artifact.expected_media_root??artifact.source_media_root,artifact.episode_id);await requireEpisodeStorageDirectory(client,location);return{...artifact,storage_location:location,resolved_file_path:await resolveEpisodeFileReference(client,location,artifact.relative_path)};
  });
 }

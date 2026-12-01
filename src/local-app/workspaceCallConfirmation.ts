@@ -3,7 +3,7 @@ import {readWorkspaceTemplateInputs} from './workspaceTemplateInputs.js';
 import {resolveWorkspaceImageRequest,resolveWorkspaceVideoRequest} from './workspaceVisualRequest.js';
 import {imageQualityLabels} from '../imageGeneration.js';
 import {soundIntentQuery} from '../soundIntent.js';
-import {videoVisualInputLabels} from '../videoVisualInputs.js';
+import {workspaceVideoCallSummary} from './workspaceVideoCallSummary.js';
 import {estimateWorkspaceVideoCall} from './workspaceVideoCallEstimate.js';
 import {estimateWorkspaceCall} from './workspaceCallEstimate.js';
 import {randomUUID} from 'node:crypto';
@@ -15,17 +15,17 @@ import {requiresWorkspaceCall,type WorkspaceCallSummary,type WorkspaceCallPropos
 import {resolveProductionSelection} from './productionSelection.js';
 import {readWorkspaceNarration} from './workspaceNarration.js';
 import {readWorkspaceNarrationTasks} from './workspaceGenerationTasks.js';
-import {readWorkspaceVisualTasks} from './workspaceVisualCandidates.js';
+import {readWorkspaceVisualTasks,describeWorkspaceVideoRecovery} from './workspaceVisualCandidates.js';
 import {productionHash} from './scriptProductionStore.js';
 import {ConfigurationError,canonical} from './configurationCommands.js';
 
 /** Resolve the same selection and native voice window used by the queue. No Provider is invoked. */
 export async function describeWorkspaceCall(c:PoolClient,root:string,row:ProductionWorkspaceRecord,project:OpenChatCutProject,command:string,payload:Record<string,unknown>){
  if(JSON.stringify(payload).length>16384||!requiresWorkspaceCall(command,payload)||!Object.hasOwn(productionWorkspaceFields,command)||Object.keys(payload).some(k=>!productionWorkspaceFields[command].includes(k))||payload.episodeId!==row.episode_id||payload.workspaceId!==row.id||payload.expectedRevision!==Number(row.revision))throw new ConfigurationError(400,'本次调用参数无效，请重新填写。');
- await assertLegacyExternalRequestsResolved(c,root,row);
- let videoInputs:Awaited<ReturnType<typeof resolveWorkspaceVideoRequest>>['visual']|undefined;
+ if(command==='recoverWorkspaceVideo')return (await describeWorkspaceVideoRecovery(c,root,row,project,payload)).description;
+  await assertLegacyExternalRequestsResolved(c,root,row);
  const speech=command==='generateWorkspaceNarration',sound=command==='prepareWorkspaceAudio',image=command==='requestWorkspaceImageCandidates';
- let selection=payload.selection,prompt=String(payload.prompt??''),target=row.bindings.find(b=>b.itemId===payload.targetItemId||b.id===payload.clipId)?.shotId??String(payload.shotId??'整期'),amount=payload.reservationCents===undefined?undefined:Number(payload.reservationCents),providerDuration:number|undefined,parameters:string[]=[],narration:unknown=null,previous:Record<string,any>|null=null;
+ let selection=payload.selection,prompt=String(payload.prompt??''),target=row.bindings.find(b=>b.itemId===payload.targetItemId||b.id===payload.clipId)?.shotId??String(payload.shotId??'整期'),amount=payload.reservationCents===undefined?undefined:Number(payload.reservationCents),parameters:string[]=[],narration:unknown=null,previous:Record<string,any>|null=null;
  if(speech){const n=(await readWorkspaceNarration(c,row,project)).find(n=>n.clipId===payload.clipId);if(!n||n.mode!=='tts'||!n.confirmed)throw new ConfigurationError(409,'请先保存并确认当前口播。');narration=n;selection=n.selection;prompt=n.text;target=n.shotId;parameters=[`${n.text.length} 字`,`音色：${n.voice??'默认'}`,`语速：${n.speakingRate??1}`];}
  if(sound){
   if(payload.preparationId){const p=(await c.query('SELECT p.*,t.input_snapshot FROM local_identity.workspace_audio_preparations p JOIN public.tasks t ON t.id=p.task_id WHERE p.id=$1 AND p.workspace_id=$2',[payload.preparationId,row.id])).rows[0];if(!p||p.kind==='source')throw new ConfigurationError(409,'原在线音效请求不可用。');previous=p;selection=p.request_snapshot?.selection??p.input_snapshot?.production_selection;prompt=p.query;target=p.shot_id??'整期';parameters=[`${p.duration_seconds} 秒`,p.description];}
@@ -54,12 +54,14 @@ export async function describeWorkspaceCall(c:PoolClient,root:string,row:Product
   const settings=payload.settings as {size:string;quality:string;count:number};
   parameters=[`${settings.count} 张`,String(settings.size).replace('x',' × '),`质量：${(imageQualityLabels as Record<string,string>)[String(settings.quality)]??settings.quality}`];
   prompt=imageRequest!.displayPrompt;
- }else if(videoRequest){
+ }
+ let editSeconds:number|undefined;
+ if(videoRequest){
   const clip=row.bindings.find(b=>b.itemId===payload.targetItemId||b.id===payload.clipId)!,voice=videoRequest.mainVoice;
   if(command==='generateWorkspaceImage'&&voice.windowDurationSeconds===null){const n=(await readWorkspaceNarration(c,row,project)).find(n=>n.shotId===clip.shotId);if(n&&!n.selection&&!n.requiresCandidateAdoption&&Number(row.native_edit_revision??0)===0&&n.confirmed&&n.audioTrackId&&!n.adoptedAudioTrackId)throw new ConfigurationError(409,'请先刷新并装配已有口播，再确认实际时长与本次视频调用。');}
-  providerDuration=videoRequest.providerSeconds;parameters=[`镜头 ${videoRequest.targetSeconds} 秒`,`服务请求 ${providerDuration} 秒`];videoInputs=videoRequest.visual;if(videoRequest.videoResolution)parameters.push(videoRequest.videoResolution);
-  if(videoInputs.advanced)parameters.push(videoInputs.mode.label);
-  if(videoInputs.referenceVideoSeconds)parameters.push(`参考视频 ${videoInputs.referenceVideoSeconds.toFixed(2)} 秒`);
+  const timeline=project.timelines.find(t=>t.items.some(item=>item.id===clip.itemId));
+  const item=timeline?.items.find(item=>item.id===clip.itemId);
+  if(item&&timeline)editSeconds=Number(item.durationInFrames)/timeline.fps;
   narration=voice;
  }
  const materials=imageRequest?.materials??[],requestPrompt=imageRequest?.actualPrompt??videoRequest?.actualPrompt??prompt;
@@ -68,8 +70,13 @@ export async function describeWorkspaceCall(c:PoolClient,root:string,row:Product
  const reservationPrefilled=templateReservation!==undefined&&(amount===undefined||amount===templateReservation);
  amount??=templateReservation??estimate.suggestedCents;
  if(typeof payload.reservationCents!=='undefined'&&typeof payload.reservationCents!=='number'||!Number.isSafeInteger(amount)||amount<estimate.minimumCents||amount>estimate.maximumCents)throw new ConfigurationError(400,`本次费用预留须为 ¥${(estimate.minimumCents/100).toFixed(2)}～¥${(estimate.maximumCents/100).toFixed(2)}。`);
- const summary:WorkspaceCallSummary={kind:image?'图片生成':speech?'口播生成':sound?'在线音效':'视频生成',target,provider:resolved.selection.provider,model:resolved.selection.model??resolved.choice.label,connection:resolved.connection?`${resolved.connection.name} · v${resolved.connection.version}`:'本地',parameters,inputs:videoInputs?videoInputs.frozen.map((input,index)=>videoInputs!.mode.characterOrder?`character${index+1} · ${input.name}`:videoInputs!.advanced?`${videoVisualInputLabels[input.role]} · ${input.name}`:input.name):materials.map(m=>m.source_path.split('/').pop()??m.source_path),prompt,reservationCents:amount,...(reservationPrefilled?{reservationPrefilled:true}:{}),estimate,...(retryOfTaskId?{retryOfTaskId}:{})};
- return{summary,contextHash:productionHash(canonical({context,resolved,narration,materials,videoInputs,previous,region,...(!speech&&!sound?{requestPrompt}:{})}))};
+ const requestSummary=videoRequest?workspaceVideoCallSummary(videoRequest,editSeconds,payload.firstFrameFit):{
+  provider:resolved.selection.provider,model:resolved.selection.model??resolved.choice.label,
+  connection:resolved.connection?`${resolved.connection.name} · v${resolved.connection.version}`:'本地',
+  parameters,inputs:materials.map(m=>m.source_path.split('/').pop()??m.source_path),prompt,
+ };
+ const summary:WorkspaceCallSummary={kind:image?'图片生成':speech?'口播生成':sound?'在线音效':'视频生成',target,...requestSummary,reservationCents:amount,...(reservationPrefilled?{reservationPrefilled:true}:{}),estimate,...(retryOfTaskId?{retryOfTaskId}:{})};
+ return{summary,contextHash:productionHash(canonical({context,resolved,narration,materials,videoInputs:videoRequest?.visual,...(videoRequest?.cutFrameBinding?{cutFrameBinding:videoRequest.cutFrameBinding}:{}),...(videoRequest?.suanliSettings?{suanliSettings:videoRequest.suanliSettings}:{}),previous,region,...(!speech&&!sound?{requestPrompt}:{})}))};
 }
 export async function prepareWorkspaceCall(c:PoolClient,root:string,row:ProductionWorkspaceRecord,project:OpenChatCutProject,command:unknown,payload:unknown):Promise<WorkspaceCallProposal>{
  if(typeof command!=='string'||!payload||typeof payload!=='object'||Array.isArray(payload))throw new ConfigurationError(400,'本次调用参数无效。');

@@ -89,6 +89,9 @@ it.each([
  {model:[{...validVideoMode,inputs:{referenceImages:{max:'3'}}}]},
  {model:[{...validVideoMode,inputs:{referenceImages:{max:3,mimeTypes:'image/png'}}}]},
  {model:[{...validVideoMode,allowInlineMp4:'yes'}]},
+ {model:[{...validVideoMode,allowVideoSourceAudio:'yes'}]},
+ {model:[{...validVideoMode,referenceVideoSource:'https'}]},
+ {model:[{...validVideoMode,maxInputBytes:0}]},
  {model:[{...validVideoMode,videoSeconds:{min:3,max:'15'}}]},
 ])('rejects malformed video mode metadata and preserves the last accepted directory',async modes=>{
  const f=setup();await act(async()=>{f.requests[0].resolve(Response.json({serviceCatalog:catalog('accepted')}));});act(()=>f.result.current.refresh());

@@ -54,7 +54,20 @@ it('continues a recorded workspace video without a network grant or another subm
  expect(reserve).toHaveBeenCalledTimes(1);
  expect(transport).toHaveBeenCalledTimes(2);
 });
-it('limits workspace material requests to one approved read per operation',async()=>{
+it('allows one authenticated Suanli capability read without reserving generation',async()=>{
+ const origin='https://deployment-example-8765.550w.link',path='/v2/query/video_generation',health=origin+path+'?page_num=1&page_size=1';
+ const headers={Authorization:'Bearer '+'d'.repeat(64)},reserve=vi.fn(async()=>{}),transport=vi.fn(async()=>Response.json({h3_gateway_version:2}));
+ const video=createWorkspaceGenerationFetcher('suanli',{reserve},transport);
+ await expect(video(origin+path+'?page_num=1&page_size=2',{headers})).rejects.toThrow();
+ await expect(video(health)).rejects.toThrow();
+ await expect((await video(health,{headers})).json()).resolves.toEqual({h3_gateway_version:2});
+ await expect(video(health,{headers})).rejects.toThrow();
+ expect(reserve).not.toHaveBeenCalled();
+ await expect(video(origin+'/v2/video_generation',{method:'POST',headers,body:' '.repeat(56*1024*1024+1)})).rejects.toMatchObject({outcome:'not_sent'});
+ expect(reserve).not.toHaveBeenCalled();
+ expect(transport).toHaveBeenCalledTimes(1);
+});
+ it('limits workspace material requests to one approved read per operation',async()=>{
  const transport=vi.fn(async()=>new Response('fixture'));
  const search=createWorkspaceSearchFetcher('pexels',['search'],transport);
  await expect(search('https://videos.pexels.com/video-files/1/clip.mp4')).rejects.toThrow();

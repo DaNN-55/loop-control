@@ -6,6 +6,7 @@ import {officialVideoBody,officialVideoDownloadUrl} from '../worker/officialVide
 import {klingOmniModel,klingOmniPath,videoProviders,minimaxEndpoints, type VideoProvider} from '../worker/videoProviderCatalog.js';
 // Endpoint boundary for signed, deployment-owned network policies.
 export function officialVideoOperation(provider: VideoProvider, phase: 'verify'|'execute', url: URL, init: RequestInit): string {
+ if(provider==='suanli')throw Error('共绩 H3 走实例鉴权入口。');
  const method=(init.method??'GET').toUpperCase(),origin=videoProviders[provider].endpoint;
  const base=new URL(origin),path=url.pathname.slice(base.pathname==='/'?0:base.pathname.length);
  if(url.origin===base.origin||provider==='minimax'&&url.origin===minimaxEndpoints.cn){

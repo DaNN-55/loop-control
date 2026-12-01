@@ -73,6 +73,12 @@ export function estimateWorkspaceCall(input:{kind:'image'|'video'|'speech'|'soun
     sourceUrl='https://help.aliyun.com/zh/model-studio/video-to-video-guide';
     conservative=durations.length>0;
    }else if(rate!==undefined){pricing={...pricing,sourceCurrency:'CNY',conversionRate:1,rateSource:'published_list',units:{outputSeconds:seconds,yuanPerSecond:rate}};yuan=seconds*rate;basis=`${seconds} 秒 × ¥${rate}/秒，${s.resolution}${s.audio?'有声':'无声'}，百炼北京原价。`;sourceUrl='https://help.aliyun.com/zh/model-studio/model-pricing';}
+  }else if(input.provider==='suanli'){
+   const rate=3.25,minutes=5;
+   pricing={...pricing,sourceCurrency:'CNY',conversionRate:1,rateSource:'local_assumption',units:{estimatedGpuMinutes:minutes,yuanPerGpuHour:rate}};
+   yuan=rate*minutes/60;
+   basis='共绩按 GPU 运行时长计费。按单张 5090 ¥3.25/小时、预留 5 分钟估算，实际以共绩账单为准。';
+   conservative=true;
   }else if(input.provider==='volcengine'&&['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628'].includes(input.model!)){
    const isSeedance2=input.model==='doubao-seedance-2-0-260128',referenceSeconds=input.referenceVideoSeconds??0;
    const rate=referenceSeconds>0?(isSeedance2?28:42):(isSeedance2?46:70);

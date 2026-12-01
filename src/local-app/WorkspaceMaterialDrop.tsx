@@ -20,14 +20,14 @@ export function WorkspaceMaterialSelectionProvider({materials,children}:PropsWit
  return <WorkspaceMaterialSelection.Provider value={{materials,selectedId,select,draggingId,drag}}>{children}</WorkspaceMaterialSelection.Provider>;
 }
 
-export function WorkspaceMaterialDrop({label,kind,purpose,disabled,selectedName,surface,persistent=false,onSelect,onBrowse,onFiles}:{
- label:string;kind:'image'|'video'|'audio'|'visual';purpose?:WorkspaceAudioMaterialPurpose;disabled?:boolean;selectedName?:string;surface?:'preview';persistent?:boolean;onSelect:(id:string)=>void;onBrowse?:()=>void;onFiles?:(files:File[])=>void;
+export function WorkspaceMaterialDrop({label,kind,additionalTypes,purpose,disabled,selectedName,surface,persistent=false,onSelect,onBrowse,onFiles}:{
+ label:string;kind:'image'|'video'|'audio'|'visual';additionalTypes?:readonly ('image'|'video'|'audio')[];purpose?:WorkspaceAudioMaterialPurpose;disabled?:boolean;selectedName?:string;surface?:'preview';persistent?:boolean;onSelect:(id:string)=>void;onBrowse?:()=>void;onFiles?:(files:File[])=>void;
 }){
  const shelf=useWorkspaceMaterialSelection();
  const [over,setOver]=useState(false);
  if(!shelf&&!onBrowse)return null;
  function accepts(material:WorkspaceShelfMaterial|undefined){
-  return !!material&&(kind==='visual'?['image','video'].includes(material.material_type):material.material_type===kind)&&(!purpose||canUseWorkspaceAudioMaterial(material.material_purpose,purpose));
+  return !!material&&(kind==='visual'?['image','video',...(additionalTypes??[])].includes(material.material_type):material.material_type===kind)&&(!purpose||canUseWorkspaceAudioMaterial(material.material_purpose,purpose));
  }
  const selected=shelf?.materials.find(m=>m.id===shelf.selectedId);
  const dragging=shelf?.materials.find(m=>m.id===shelf.draggingId);

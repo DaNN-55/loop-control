@@ -2,6 +2,7 @@ import userEvent from '@testing-library/user-event';
 import {render,screen,within,fireEvent,waitFor,cleanup} from '@testing-library/react';
 import {afterEach,it,expect,vi} from 'vitest';
 import {WorkspaceVisualPreparation} from './WorkspaceVisualPreparation';
+import {attachNativeSurface} from './nativeSurface';
 import {WorkspaceMaterialSelectionProvider,useWorkspaceMaterialSelection,workspaceMaterialDragType} from './WorkspaceMaterialDrop';
 import type {ProductionWorkspace} from '../productionWorkspace';
 import type {WorkspaceCandidatePreparation} from '../workspaceCandidates';
@@ -9,7 +10,7 @@ const preparation:WorkspaceCandidatePreparation={adoptionId:'adoption',candidate
 const workspace={project:{sha256:'original'},id:'workspace',episodeId:'episode',revision:3,stale:false,clips:[{id:'clip-1',itemId:'visual-1',shotId:'S1',text:'第一片段',source:null},{id:'clip-2',itemId:'visual-2',shotId:'S1',text:'同镜第二片段',source:null}],visualCandidates:[{id:'candidate',kind:'video',usage:'video',clipId:'clip-1',shotId:'S1',targetItemId:'visual-1',taskId:null,inputFingerprint:'a'.repeat(64),text:'',mainScriptText:'',audioTrackId:null,relativePath:'episodes/episode/new.mp4',sha256:'b'.repeat(64),fileSize:100,durationSeconds:2,currentDurationSeconds:3,status:'available',width:640,height:360}]} as unknown as ProductionWorkspace;
 const videoChoice={capability:'video',provider:'volcengine',adapter:'seedance_video',model:'doubao-seedance-2-0-260128',connectionVersionId:'video-a'};
 const videoCatalog={serviceCatalog:{groups:[{capability:'video',services:[{id:'video-a',provider:'volcengine',adapter:'seedance_video',models:['doubao-seedance-2-0-260128'],connectionVersionId:'video-a',connectionName:'Video A',mode:'generation',executable:true,constraints:{durationSeconds:{min:4,max:15,integer:true}}}]}]}};
-async function closeComposer(){const button=screen.queryByRole('button',{name:/^关闭(图片规格|视频规格|生成数量|画面输入模式|生成时长|高级视频设置)$/});if(button)await userEvent.click(button);}
+async function closeComposer(){const button=screen.queryByRole('button',{name:/^关闭(图片规格|视频规格|生成数量|画面输入模式|生成时长|高级视频设置|共绩 H3 高级参数)$/});if(button)await userEvent.click(button);}
 async function chooseModel(kind:'图片'|'视频',model:string,connection?:string){
  await closeComposer();await userEvent.click(screen.getByRole('button',{name:kind+'连接与模型'}));
  const options=await screen.findAllByRole('menuitemradio',{name:new RegExp('^'+model)});
@@ -17,7 +18,7 @@ async function chooseModel(kind:'图片'|'视频',model:string,connection?:strin
  if(!model.startsWith('Pexels')){await screen.findByRole('dialog',{name:kind+'规格'});await closeComposer();}
 }
 async function chooseVideo(){await chooseModel('视频','doubao-seedance-2-0-260128');}
-afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();sessionStorage.clear();localStorage.clear();vi.unstubAllGlobals();});
 
 it('shows and previews the verified initial video interval without adopting or generating',async()=>{
  const candidate={...workspace.visualCandidates![0],durationSeconds:3,currentDurationSeconds:1,initialRange:{version:'workspace-source-range/v1' as const,sourceInSeconds:1,sourceOutSeconds:2}};
@@ -323,6 +324,22 @@ it('navigates the vertical candidate rail with up/down and retains left/right, H
  fireEvent.keyDown(buttons[0],{key:'ArrowRight'});expect(buttons[1].getAttribute('aria-pressed')).toBe('true');fireEvent.keyDown(buttons[1],{key:'ArrowLeft'});expect(buttons[0].getAttribute('aria-pressed')).toBe('true');expect(command).not.toHaveBeenCalled();
 });
 
+it('nests the candidate video download flag inside the Harness artifact route',()=>{
+ const container=document.body.appendChild(document.createElement('div'));
+ const prefix='/api/team-loop-control/native',detach=attachNativeSurface(container,prefix);
+ try {
+  render(<WorkspaceVisualPreparation workspace={workspace} command={vi.fn()} onChange={vi.fn()} materials={[]} />, {container});
+  fireEvent.click(screen.getByRole('tab',{name:'视频'}));
+  fireEvent.click(screen.getByRole('button',{name:'预览视频候选 01'}));
+  const href=new URL(screen.getByRole('link',{name:'下载视频'}).getAttribute('href')!,'http://localhost');
+  expect(href.pathname).toBe(prefix);
+  expect([...href.searchParams.keys()]).toEqual(['path']);
+  const target=new URL(href.searchParams.get('path')!,'http://localhost');
+  expect(target.pathname).toBe('/_local-artifact');
+  expect(Object.fromEntries(target.searchParams)).toEqual({episode:'episode',path:'episodes/episode/new.mp4',sha256:'b'.repeat(64),download:'1'});
+ } finally {cleanup();detach();container.remove();}
+});
+
 it('downloads the selected original image through the existing fingerprinted artifact route',()=>{
  const candidates=[1,2].map(i=>({...workspace.visualCandidates![0],id:'download-'+i,kind:'image' as const,usage:'still' as const,relativePath:`image-${i}.png`,sha256:String(i).repeat(64)}));
  const command=vi.fn();render(<WorkspaceVisualPreparation workspace={{...workspace,clips:[workspace.clips[0]],visualCandidates:candidates}} command={command} onChange={()=>{}} materials={[]}/>);
@@ -388,3 +405,84 @@ it('omits redundant replacement scope on a single-fragment shot',async()=>{
 });
 
 function togglePrecision(){if(!screen.queryByRole('button',{name:'精确时间'}))fireEvent.click(screen.getByRole('button',{name:'裁剪'}));fireEvent.click(screen.getByRole('button',{name:'精确时间'}));}
+
+
+it('exposes the selected H3 instance modes and submits a restored text-only draft with explicit overrides',async()=>{
+ const model='MiniMax-H3-Turbo', selection={capability:'video',provider:'suanli',adapter:'suanli_h3_video',model,connectionVersionId:'h3'};
+ const frame={min:1,max:1}, modes=[{id:'first-frame',label:'首帧生成',inputs:{firstFrame:frame}},
+  {id:'last-frame',label:'尾帧生成',inputs:{lastFrame:frame}},{id:'keyframes',label:'首尾帧生成',inputs:{firstFrame:frame,lastFrame:frame}},
+  {id:'text',label:'纯文本生成',inputs:{}},{id:'references',label:'参考素材生成',inputs:{referenceImages:{max:9}}}];
+ const service={id:'h3',...selection,models:[model],mode:'generation',executable:true,constraints:{durationSeconds:{min:4,max:15,integer:true,default:5}},videoGenerationModes:{[model]:modes}};
+ const w:ProductionWorkspace={...workspace,preparationRevisionId:'prep',visualCandidates:[],visualTargets:[{targetItemId:'visual-1',voiceMode:'none',durationSeconds:5,providerDurationSeconds:5,minimumSeconds:4,maximumSeconds:15}]};
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url==='/api/local/connections'?{serviceCatalog:{groups:[{capability:'video',services:[service]}]}}:{workspace:w})));
+ const command=vi.fn(async(_name:string,_params:unknown)=>w);
+ const component=<WorkspaceMaterialSelectionProvider materials={[]}><WorkspaceVisualPreparation workspace={w} command={command} onChange={vi.fn()} materials={[]}/></WorkspaceMaterialSelectionProvider>;
+ const view=render(component);fireEvent.click(screen.getByRole('tab',{name:'视频'}));await chooseModel('视频',model);
+ fireEvent.click(screen.getByRole('button',{name:'画面输入模式'}));
+ for(const {label} of modes)expect(screen.getByRole('button',{name:label})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'纯文本生成'}));await closeComposer();
+ fireEvent.change(screen.getByLabelText('画面动作'),{target:{value:'镜头向前推进'}});
+ fireEvent.click(screen.getByRole('button',{name:'视频规格'}));
+ fireEvent.change(screen.getByRole('spinbutton',{name:'画布宽度（像素）'}),{target:{value:'832'}});await closeComposer();
+ fireEvent.click(screen.getByRole('button',{name:'共绩 H3 高级参数'}));
+ fireEvent.change(screen.getByRole('spinbutton',{name:'共绩 H3 随机种子（可选）'}),{target:{value:'0'}});
+ fireEvent.click(screen.getByRole('checkbox',{name:'保留生成原声'}));
+ expect(command).not.toHaveBeenCalled();
+ const persisted=JSON.parse(sessionStorage.getItem('loop-visual-draft:workspace:visual-1')!);
+ expect(persisted.batchVideoDraft.inputs).toMatchObject({videoMode:'text',visualInputs:[],suanliSettings:{width:832,seed:0,includeAudio:false}});
+ view.unmount();render(component);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'生成视频'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'生成视频'}));
+ await waitFor(()=>expect(command).toHaveBeenCalledWith('requestWorkspaceVisualCandidate',expect.objectContaining({selection,videoMode:'text',visualInputs:[],durationSeconds:5,suanliSettings:{width:832,seed:0,includeAudio:false}})));
+ expect(command.mock.calls[0][1]).not.toHaveProperty('firstFrameMaterialRevisionId');
+ fireEvent.click(screen.getByRole('button',{name:'共绩 H3 高级参数'}));
+ fireEvent.change(screen.getByRole('spinbutton',{name:'模型帧数（可选）'}),{target:{value:'141'}});await closeComposer();
+ fireEvent.click(screen.getByRole('button',{name:'生成时长'}));
+ expect(screen.getByText(/预计 141 帧.*5\.88 秒/)).toBeTruthy();await closeComposer();
+ fireEvent.click(screen.getByRole('button',{name:'共绩 H3 高级参数'}));
+ fireEvent.click(screen.getByRole('button',{name:'恢复共绩 H3 默认参数'}));await closeComposer();
+ const reset=JSON.parse(sessionStorage.getItem('loop-visual-draft:workspace:visual-1')!);
+ expect(reset.batchVideoDraft.inputs).toMatchObject({videoMode:'text',prompt:'镜头向前推进',visualInputs:[],suanliSettings:{seed:null}});
+ expect(reset.batchVideoDraft.inputs.suanliSettings).toEqual({seed:null});
+});
+
+
+it('keeps a legacy H3 connection first-frame-only even with newer saved settings',async()=>{
+ const model='MiniMax-H3-Turbo', selection={capability:'video',provider:'suanli',adapter:'suanli_h3_video',model,connectionVersionId:'h3-legacy'};
+ const service={id:'h3-legacy',...selection,models:[model],mode:'generation',executable:true,constraints:{durationSeconds:{min:5,max:5,integer:true,default:5}},videoGenerationModes:{[model]:[{id:'first-frame',label:'首帧生成',inputs:{firstFrame:{min:1,max:1}}}]}};
+ const w:ProductionWorkspace={...workspace,preparationRevisionId:'prep',visualCandidates:[]};
+ const materials=[{id:'first',material_type:'image',source_path:'frame.png',storage_path:'frame.png'}];
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url==='/api/local/connections'?{serviceCatalog:{groups:[{capability:'video',services:[service]}]}}:{workspace:w})));
+ sessionStorage.setItem('loop-visual-draft:workspace:visual-1',JSON.stringify({preparationRevisionId:'prep',tab:'video',origin:{image:'material',video:'generate'},settings:{size:'864x1536',quality:'auto',count:1},videoSelection:selection,videoModeId:'text',videoPrompt:'镜头向前推进',firstFrame:'first',suanliSettings:{width:832}}));
+ const command=vi.fn(async(_name:string,_params:unknown)=>w);
+ render(<WorkspaceMaterialSelectionProvider materials={materials}><WorkspaceVisualPreparation workspace={w} command={command} onChange={vi.fn()} materials={materials}/></WorkspaceMaterialSelectionProvider>);
+ await screen.findByText('当前共绩实例不支持草稿的画面输入模式，请重新选择。');
+ expect(screen.queryByRole('button',{name:'共绩 H3 高级参数'})).toBeNull();
+ expect(screen.getByRole('button',{name:'生成视频'})).toHaveProperty('disabled',true);
+ fireEvent.click(screen.getByRole('button',{name:'画面输入模式'}));
+ fireEvent.click(screen.getByRole('button',{name:'首帧生成'}));await closeComposer();
+ fireEvent.click(screen.getByRole('button',{name:'生成视频'}));
+ await waitFor(()=>expect(command).toHaveBeenCalledWith('requestWorkspaceVisualCandidate',expect.objectContaining({selection,firstFrameMaterialRevisionId:'first',durationSeconds:5})));
+ expect(command.mock.calls[0][1]).not.toHaveProperty('suanliSettings');
+});
+
+
+it('keeps H3 local reference audio and the video sound opt-in in the request and storyboard draft',async()=>{
+ const model='MiniMax-H3-Turbo',selection={capability:'video',provider:'suanli',adapter:'suanli_h3_video',model,connectionVersionId:'h3-ref'};
+ const references={id:'references',label:'参考素材生成',referenceVideoSource:'local',allowInlineMp4:true,allowVideoSourceAudio:true,inputs:{referenceVideos:{max:3,mimeTypes:['video/mp4']},referenceAudios:{max:3,mimeTypes:['audio/wav']}}};
+ const service={id:'h3-ref',...selection,models:[model],mode:'generation',executable:true,constraints:{durationSeconds:{min:4,max:15,integer:true,default:5}},videoGenerationModes:{[model]:[{id:'first-frame',label:'首帧生成',inputs:{firstFrame:{min:1,max:1}}},references]}};
+ const w:ProductionWorkspace={...workspace,preparationRevisionId:'prep',visualCandidates:[]};
+ const materials=[{id:'motion',material_type:'video',source_path:'motion.mp4',storage_path:'motion.mp4',mime_type:'video/mp4'},{id:'sound',material_type:'audio',source_path:'sound.wav',storage_path:'sound.wav',mime_type:'audio/wav'}];
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url==='/api/local/connections'?{serviceCatalog:{groups:[{capability:'video',services:[service]}]}}:{workspace:w})));
+ sessionStorage.setItem('loop-visual-draft:workspace:visual-1',JSON.stringify({preparationRevisionId:'prep',tab:'video',origin:{image:'material',video:'generate'},settings:{size:'864x1536',quality:'auto',count:1},videoSelection:selection,videoModeId:'references',videoPrompt:'匹配参考画面和声音',videoInputIds:['motion','sound'],referenceVideoSources:{motion:'https://ignored.invalid/video.mp4'}}));
+ const command=vi.fn(async(_name:string,_params:unknown)=>w);
+ render(<WorkspaceMaterialSelectionProvider materials={materials}><WorkspaceVisualPreparation workspace={w} command={command} onChange={vi.fn()} materials={materials}/></WorkspaceMaterialSelectionProvider>);
+ fireEvent.click(await screen.findByRole('checkbox',{name:/同时参考视频音轨/}));
+ fireEvent.change(screen.getByRole('textbox',{name:'画面动作'}),{target:{value:'匹配参考声音@'}});
+ fireEvent.click(screen.getByRole('option',{name:/@音频1/}));
+ const visualInputs=[{role:'referenceVideos',materialRevisionId:'motion',includeSourceAudio:true},{role:'referenceAudios',materialRevisionId:'sound'}];
+ expect(JSON.parse(sessionStorage.getItem('loop-visual-draft:workspace:visual-1')!).batchVideoDraft.inputs.visualInputs).toEqual(visualInputs);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'生成视频'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'生成视频'}));
+ await waitFor(()=>expect(command).toHaveBeenCalledWith('requestWorkspaceVisualCandidate',expect.objectContaining({visualInputs,videoMode:'references',durationSeconds:5,promptReferences:[{token:'@音频1',materialRevisionId:'sound'}]})));
+});

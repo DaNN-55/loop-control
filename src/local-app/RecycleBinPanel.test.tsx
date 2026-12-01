@@ -74,10 +74,12 @@ it('retains an unsaved quota draft when the catalog revision refreshes',async()=
  reads();const view=render(<RecycleBinDialog {...props}/>);await screen.findByText(item.title);fireEvent.change(screen.getByRole('spinbutton',{name:/^容量上限/}),{target:{value:'4'}});view.rerender(<RecycleBinDialog {...props} revision={2}/>);await waitFor(()=>expect(localRequest).toHaveBeenCalledTimes(4));expect(screen.getByRole('spinbutton',{name:/^容量上限/})).toHaveProperty('value','4');
 });
 
-it('dismisses cleanup help with Escape while retaining the parent settings and keyboard focus',async()=>{
+it.each(['清理规则说明','容量上限说明'])('dismisses %s with Escape while retaining the parent settings and keyboard focus',async name=>{
  reads();const onClose=vi.fn(),ref={current:null};
  render(<OwnerSettingsDialog page="cleanup" onNavigate={()=>{}} onClose={onClose} returnFocusRef={ref} canManageSecrets busy={false} email="fixture@example.invalid"><RecycleBinDialog {...props}/></OwnerSettingsDialog>);
- await screen.findByText(item.title);const help=screen.getByRole('button',{name:'清理规则说明'});await act(async()=>help.focus());fireEvent.click(help);await screen.findByRole('tooltip');
+ await screen.findByText(item.title);
+ expect(screen.getByRole('spinbutton',{name:'容量上限',description:/离开输入框时自动保存/})).toBeTruthy();
+ const help=screen.getByRole('button',{name});await act(async()=>help.focus());fireEvent.click(help);await screen.findByRole('tooltip');
  fireEvent.keyDown(help,{key:'Escape'});
  await waitFor(()=>expect(screen.queryByRole('tooltip')).toBeNull());expect(onClose).not.toHaveBeenCalled();expect(screen.getByRole('dialog',{name:'回收站'})).toBeTruthy();expect(document.activeElement).toBe(help);
 });

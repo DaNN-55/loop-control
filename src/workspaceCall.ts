@@ -1,5 +1,5 @@
 /** An explicit request, never an episode-wide or future-call authorization. */
-export const workspaceCallKinds=['requestWorkspaceImageCandidates','requestWorkspaceVisualCandidate','generateWorkspaceImage','generateWorkspaceNarration','prepareWorkspaceAudio'] as const;
+export const workspaceCallKinds=['requestWorkspaceImageCandidates','requestWorkspaceVisualCandidate','recoverWorkspaceVideo','generateWorkspaceImage','generateWorkspaceNarration','prepareWorkspaceAudio'] as const;
 export function requiresWorkspaceCall(command:string,data:Record<string,unknown>):boolean {
  return workspaceCallKinds.includes(command as typeof workspaceCallKinds[number])&&(command!=='prepareWorkspaceAudio'||data.kind!=='source'&&!data.materialRevisionId&&!(Object.hasOwn(data,'audioTrackId')&&!data.preparationId&&!data.retry));
 }

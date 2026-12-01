@@ -128,3 +128,5 @@
 - [0067：退役无消费者的旧建单 RPC](0067-remove-unused-create-episode-rpc.md)
 
 - [0069：独立的制作里程碑与覆盖区间](0069-production-workflow-observations.md)（Accepted，分步实施中）
+
+- [ADR-0077：生产单强制删除按所有者单独授权](0077-episode-force-delete-authorization.md)

@@ -1,3 +1,4 @@
+import {isSuanliVideoHostname,suanliCapabilityPath,suanliExpandedBodyLimit,suanliQueryPath} from '../worker/suanliVideoEndpoint.js';
 import {VideoGenerationError} from '../worker/videoGenerationError.js';
 import {isWanVideoRequest} from '../wanVideoModels.js';
 import {imageSizes,openAiImageModels,openAiImageQualities} from '../imageGeneration.js';
@@ -9,7 +10,7 @@ import{request as httpsRequest}from'node:https';
 import{Readable}from'node:stream';
 import type{MediaFetcher}from'../worker/mediaProviders.js';
 import{ProviderRequestNotSentError,isDefiniteProviderRejection,ProviderOutcomeUnknownError}from'../worker/providerOutcome.js';
-export type OnlineProvider='deepseek'|'openai'|'pexels'|'freesound'|'volcengine_tts'|'bailian'|'volcengine'|'minimax'|'kling';
+export type OnlineProvider='deepseek'|'openai'|'pexels'|'freesound'|'volcengine_tts'|'bailian'|'volcengine'|'minimax'|'kling'|'suanli';
 type WorkspaceGenerationProvider='openai'|'bailian'|VideoProvider;
 export function isWorkspaceGenerationProvider(provider:string):provider is WorkspaceGenerationProvider{
  return provider==='openai'||provider==='bailian'||isVideoProvider(provider);
@@ -20,7 +21,7 @@ interface Limit{maxRequests:number;maxBytes:number;timeoutMs:number;costMicrouni
 interface Policy{purpose?:'connection-verification';issuedAt?:string;version:number;runId:string;enabled:boolean;expiresAt:string;maxRequests:number;currency:string;maxCostMicrounits:number;priceEvidenceSha256?:string;approvalSha256?:string;providers:OnlineProvider[];operations:Record<string,Limit>}
 interface Event{operation:string;outcome:'reserved'|'completed'|'failed'|'unknown';status?:number;bytes?:number;timeoutMs?:number}
 interface State{version:number;policySha256:string;used:number;costMicrounits:number;byOperation:Record<string,number>;halted:boolean;events:Event[]}
-const providers=['deepseek','openai','pexels','freesound','volcengine_tts','bailian','volcengine','minimax','kling'];
+const providers=['deepseek','openai','pexels','freesound','volcengine_tts','bailian','volcengine','minimax','kling','suanli'];
 const denied=()=>new Error('Provider request denied by private authorization or budget');
 function integer(n:unknown,max:number){return Number.isSafeInteger(n)&&Number(n)>=0&&Number(n)<=max;}
 function stringChoices(value:unknown):value is string[]{return Array.isArray(value)&&value.length>0&&value.length<=64&&value.every(v=>typeof v==='string'&&v.trim().length>0&&v.length<=200);}
@@ -32,7 +33,7 @@ function read(c:ProviderNetworkConfiguration){
  const requestCeiling=Array.isArray(p.providers)&&p.providers.some(v=>v==='bailian'||isVideoProvider(v))?1000:20;
  if(p.version!==1||typeof p.runId!=='string'||!p.runId||typeof p.enabled!=='boolean'||!Number.isFinite(Date.parse(p.expiresAt))||!integer(p.maxRequests,requestCeiling)||!integer(p.maxCostMicrounits,1e12)||!Array.isArray(p.providers)||p.providers.some(x=>!providers.includes(x))||!p.operations||typeof p.operations!=='object')throw denied();
  for(const[k,v]of Object.entries(p.operations)){
-  if(!(/^(openai|pexels|freesound|volcengine_tts)\.(verify|generate|search|download)$/.test(k)||/^deepseek\.verify$/.test(k)||/^(bailian|volcengine|minimax|kling)\.(verify|generate|poll|download)$/.test(k))||!integer(v.maxRequests,requestCeiling)||!integer(v.maxBytes,(['bailian','volcengine','minimax','kling'].includes(k.split('.')[0])?100:20)*1024*1024)||!v.maxBytes||!integer(v.timeoutMs,60000)||(v.timeoutMs===0&&k!=='openai.generate')||!integer(v.costMicrounits,1e12))throw denied();
+  if(!(/^(openai|pexels|freesound|volcengine_tts)\.(verify|generate|search|download)$/.test(k)||/^deepseek\.verify$/.test(k)||/^(bailian|volcengine|minimax|kling|suanli)\.(verify|generate|poll|download)$/.test(k))||!integer(v.maxRequests,requestCeiling)||!integer(v.maxBytes,(['bailian','volcengine','minimax','kling','suanli'].includes(k.split('.')[0])?100:20)*1024*1024)||!v.maxBytes||!integer(v.timeoutMs,60000)||(v.timeoutMs===0&&k!=='openai.generate')||!integer(v.costMicrounits,1e12))throw denied();
   if(v.tts!==undefined){
    const t=v.tts;
    if(!t||typeof t!=='object'||Array.isArray(t)||Object.keys(t).some(key=>!['maxCharacters','voices','resourceIds'].includes(key))||!integer(t.maxCharacters,5000)||!t.maxCharacters||!stringChoices(t.voices))throw denied();
@@ -100,6 +101,20 @@ export function openAiImageAuthorizationIssue(c:ProviderNetworkConfiguration){
 function requestOperation(provider:OnlineProvider,phase:'verify'|'execute',input:string|URL,init:RequestInit){
  if(!providers.includes(provider))throw denied();
  const u=new URL(input),method=(init.method??'GET').toUpperCase();if(u.protocol!=='https:'||u.port||u.username||u.password||u.hash)throw denied();
+ if(provider==='suanli'){
+  if(!isSuanliVideoHostname(u.hostname)||!/^Bearer [a-f0-9]{64}$/.test(new Headers(init.headers).get('Authorization')??''))throw denied();
+  const query=suanliQueryPath;
+  if(method==='GET'&&u.pathname+u.search===suanliCapabilityPath&&!init.body)return 'suanli.verify';
+  if(phase==='execute'&&!u.search){
+   if(method==='GET'&&u.pathname.startsWith(query+'/')){
+    const path=u.pathname.slice(query.length+1);
+    if(/^[0-9a-f-]{36}$/.test(path))return 'suanli.poll';
+    if(/^[0-9a-f-]{36}\/result$/.test(path))return 'suanli.download';
+   }
+   if(method==='POST'&&u.pathname==='/v2/video_generation'&&typeof init.body==='string'&&Buffer.byteLength(init.body)<=suanliExpandedBodyLimit)return 'suanli.generate';
+  }
+  throw denied();
+ }
  if(isVideoProvider(provider))return provider+'.'+officialVideoOperation(provider,phase,u,init);
  let op='';const api=(host:string,path:string)=>u.hostname===host&&u.pathname===path;
  if(provider==='pexels'&&method==='GET'){
@@ -171,12 +186,15 @@ async function readProviderResponse(r:Response,maxBytes:number){
 // The Owner's confirmed request is reserved in PostgreSQL before any paid
 // dispatch. Video status and result reads are bound to the recorded task ID.
 export function createWorkspaceGenerationFetcher(provider:WorkspaceGenerationProvider|'volcengine_tts',authorization:{reserve:()=>Promise<void>;videoTaskId?:()=>string|undefined;speech?:{text:string;voice:string;model:string}},transport:MediaFetcher=provider==='openai'?waitForImageResponse:fetch):MediaFetcher{
- let started=false;
+ let started=false,checkedSuanliCapability=false;
  return async(input,init={})=>{
   let operation:string;try{operation=requestOperation(provider,'execute',input,init);}catch(error){if(isVideoProvider(provider)&&init.method==='POST')throw error instanceof VideoGenerationError?error:new VideoGenerationError('本机视频请求校验未通过，未向供应商发送。','not_sent');throw error;}
   const generate=operation===provider+'.generate',download=operation===provider+'.download';
   if(init.signal?.aborted)throw denied();
-  if(generate){
+  if(operation==='suanli.verify'){
+    if(started||checkedSuanliCapability||authorization.videoTaskId?.())throw denied();
+    checkedSuanliCapability=true;
+   }else if(generate){
    if(started)throw denied();
    if(provider==='volcengine_tts'){
     const speech=authorization.speech,request=JSON.parse(String(init.body)).req_params;
@@ -187,6 +205,7 @@ export function createWorkspaceGenerationFetcher(provider:WorkspaceGenerationPro
   }else{
    const id=authorization.videoTaskId?.();
    const poll=operation===provider+'.poll'&&new URL(input).pathname.endsWith('/'+id);
+   if(provider==='suanli'&&download&&!new URL(input).pathname.endsWith('/'+id+'/result'))throw denied();
    if(provider==='openai'||provider==='volcengine_tts'||!id||!/^[a-zA-Z0-9_-]{1,128}$/.test(id)||!poll&&!download)throw denied();
   }
   const controller=new AbortController(),signal=init.signal?AbortSignal.any([controller.signal,init.signal]):controller.signal;
@@ -226,7 +245,7 @@ export function createVideoContinuationFetcher(c:ProviderNetworkConfiguration,pr
   if(provider!=='bailian'&&!isVideoProvider(provider))throw denied();
   const operation=requestOperation(provider,'execute',input,init),{policy}=read(c),limit=policy.operations[operation];
   const polling=operation===provider+'.poll'&&new URL(input).pathname.endsWith('/'+providerTaskId);
-  const downloading=operation===provider+'.download';
+  const downloading=operation===provider+'.download'&&(provider!=='suanli'||new URL(input).pathname.endsWith('/'+providerTaskId+'/result'));
   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(providerTaskId)||(!polling&&!downloading)||!policy.enabled||!policy.providers.includes(provider)||limit?.costMicrounits!==0||!limit.maxRequests)throw denied();
   const deadline=AbortSignal.timeout(limit.timeoutMs);
   const signal=init.signal?AbortSignal.any([deadline,init.signal]):deadline;

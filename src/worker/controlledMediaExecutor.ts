@@ -4,6 +4,7 @@ import {promisify} from 'node:util';
 import {registeredAdapters} from './registeredAdapters.js';
 import {generateOfficialVideo} from "./officialVideoProvider.js";
 import {isVideoProvider} from "./videoProviderCatalog.js";
+import {suanliDecodedMediaLimit} from './suanliVideoEndpoint.js';
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -104,7 +105,12 @@ async function mediaBytes(input: {
         reserve:input.reserveWan,recordSubmission:input.recordWanSubmission,onProgress:input.recordVideoProgress})};
     }
     if(video.visualInputs&&isVideoProvider(taskPackage.provider)){
+      if(taskPackage.provider==='suanli'&&video.visualInputs.reduce((size,entry)=>size+entry.fileSize,0)>suanliDecodedMediaLimit)throw Error('共绩 H3 素材总大小不能超过 40 MiB。');
       const visualInputs=await Promise.all(video.visualInputs.map(async entry=>{
+        if(entry.role==='referenceAudios'){
+          const {image:audio}=await readFrame(entry,entry.mimeType);
+          return {...entry,audio};
+        }
         if(entry.role==='referenceVideos'){
           if(entry.source)return entry;
           const {image:video}=await readFrame(entry,entry.mimeType);
@@ -113,11 +119,11 @@ async function mediaBytes(input: {
         const frame=await readFrame(entry,entry.mimeType,entry.role==='firstFrame'?video.composition:undefined);
         return {...entry,image:frame.image,mimeType:frame.imageMime};
       }));
-      return {bytes:await generateOfficialVideo({provider:taskPackage.provider,resolution:video.resolution,model:taskPackage.model,credentials:input.officialVideoCredentials!,fetcher:input.fetcher,visualInputs,visualMode:video.visualMode,referenceRatio:video.referenceRatio,prompt:video.prompt,durationSeconds:video.durationSeconds,reserve:input.reserveWan,recordSubmission:input.recordWanSubmission,onProgress:input.recordVideoProgress})};
+      return {bytes:await generateOfficialVideo({provider:taskPackage.provider,resolution:video.resolution,suanliSettings:video.suanliSettings,model:taskPackage.model,credentials:input.officialVideoCredentials!,fetcher:input.fetcher,visualInputs,visualMode:video.visualMode,referenceRatio:video.referenceRatio,prompt:video.prompt,durationSeconds:video.durationSeconds,reserve:input.reserveWan,recordSubmission:input.recordWanSubmission,onProgress:input.recordVideoProgress})};
     }
     if(!video.firstFrame||!video.imageMime)throw Error('缺少冻结首帧。');
     const {image,imageMime}=await readFrame(video.firstFrame,video.imageMime,video.composition);
-    if (isVideoProvider(taskPackage.provider)) return {bytes: await generateOfficialVideo({provider: taskPackage.provider,resolution:video.resolution, model: taskPackage.model, credentials: input.officialVideoCredentials!, fetcher: input.fetcher, image, imageMime, prompt: video.prompt, durationSeconds: video.durationSeconds, reserve: input.reserveWan, recordSubmission: input.recordWanSubmission, onProgress: input.recordVideoProgress})};
+    if (isVideoProvider(taskPackage.provider)) return {bytes: await generateOfficialVideo({provider: taskPackage.provider,resolution:video.resolution,suanliSettings:video.suanliSettings, model: taskPackage.model, credentials: input.officialVideoCredentials!, fetcher: input.fetcher, image, imageMime, prompt: video.prompt, durationSeconds: video.durationSeconds, reserve: input.reserveWan, recordSubmission: input.recordWanSubmission, onProgress: input.recordVideoProgress})};
     return { bytes: await generateWanVideo({ model:taskPackage.model,settings:video.settings,credentials: input.bailianCredentials!, fetcher: input.fetcher, image, imageMime, prompt: video.prompt, durationSeconds: video.durationSeconds, reserve: input.reserveWan, recordSubmission: input.recordWanSubmission, onProgress: input.recordVideoProgress }) };
   }
   if (taskPackage.provider === "volcengine_tts" && taskPackage.media?.adapter === "volcengine_tts") {
@@ -224,7 +230,13 @@ async function validateTemporaryMedia(input: Parameters<typeof executeControlled
       // candidate: retain valid media at its measured length; adoption keeps its
       // existing coverage guard. Legacy production still requires the full length.
       const candidate=input.taskPackage.provider==='minimax'&&input.taskPackage.media.wanVideo.candidateOnly===true;
-      await input.validateMp4(path, candidate?0.001:input.taskPackage.media.wanVideo.durationSeconds);
+      const video=input.taskPackage.media.wanVideo;
+       const expandedH3=input.taskPackage.provider==='suanli'&&(video.visualInputs!==undefined||video.suanliSettings!==undefined||video.durationSeconds!==5);
+       if(expandedH3){
+         const expected=video.suanliSettings?.frames===undefined?video.durationSeconds:video.suanliSettings.frames/24;
+         const fps=video.suanliSettings?.fps??24;
+         await input.validateMp4(path,Math.max(0.001,expected-1/fps));
+       }else await input.validateMp4(path,candidate?0.001:video.durationSeconds);
       return undefined;
     }
     if (input.taskPackage.provider === "pexels" && input.taskPackage.media?.adapter === "pexels_video") {

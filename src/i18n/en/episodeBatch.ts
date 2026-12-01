@@ -8,6 +8,7 @@ export const episodeBatchMessages:Record<string,string>={
  '查看选中清单':'View selected orders',
  '更多批量操作':'More batch actions',
  '审批':'Approve',
+ '调整':'Adjust',
  '改名':'Rename',
  '清空':'Clear',
  '下载发布 ZIP':'Download publication ZIP',

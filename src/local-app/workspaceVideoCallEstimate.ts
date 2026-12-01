@@ -10,6 +10,6 @@ export async function estimateWorkspaceVideoCall(c:PoolClient,request:Awaited<Re
   kind:'video',provider:resolved.selection.provider,model:resolved.selection.model,seconds:request.providerSeconds,
   videoResolution:request.videoResolution,videoSettings:request.videoSettings as Parameters<typeof estimateWorkspaceCall>[0]['videoSettings'],text:request.actualPrompt,
   referenceVideoSeconds:visual.referenceVideoSeconds,referenceVideoDurations:visual.referenceVideoDurations,
-  videoImageCount:visual.frozen.filter(input=>input.role!=='referenceVideos').length,region,
+  videoImageCount:visual.frozen.filter(input=>input.role!=='referenceVideos'&&input.role!=='referenceAudios').length,region,
  })};
 }

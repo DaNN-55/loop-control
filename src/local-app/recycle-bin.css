@@ -48,15 +48,15 @@ html[data-interface="impeccable"] .product-ui .modal-card.recycle-bin-dialog > h
   background: var(--lc-surface-2);
   margin-bottom: 12px;
 }
-.product-ui .modal-card .recycle-bin-limit label,
-.recycle-bin-limit label > span {
+.recycle-bin-limit-row,
+.recycle-bin-limit-row > span {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 6px;
   font-size: 13px;
 }
-.recycle-bin-limit label { justify-content: space-between; }
+.recycle-bin-limit-row { justify-content: space-between; }
 .product-ui .recycle-bin-limit input[name=limitGb] {
   width: 5.5rem;
   min-width: 0;
@@ -149,7 +149,7 @@ html[data-interface="impeccable"] .product-ui .modal-card.recycle-bin-dialog > h
 
 @container (width < 34rem) {
   .recycle-bin-settings { grid-template-columns: minmax(0, 1fr); }
-  .recycle-bin-limit label { justify-content: flex-start; }
+  .recycle-bin-limit-row { justify-content: flex-start; }
   .recycle-bin-table th, .recycle-bin-table td { padding-inline: 4px; }
   .recycle-bin-table .recycle-bin-item-capacity { width: 5rem; }
   .recycle-bin-table .recycle-bin-item-actions { width: 5.25rem; }

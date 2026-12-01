@@ -62,6 +62,22 @@ describe("本地媒体 Worker runner", () => {
     expect(reportProgress.mock.calls.every((call) => call[2].version === "worker-progress/v1" && call[2].detail)).toBe(true);
   });
 
+  it('accepts a frozen Suanli text task without media and carries its settings to the worker',async()=>{
+    const execute=vi.fn().mockRejectedValue(Error('stop before provider'));
+    const task={...claimedTask,taskType:'generate_shot_video',provider:'suanli' as const,model:'MiniMax-H3-Turbo',promptVersion:'official-video-v1',inputSnapshot:{...claimedTask.inputSnapshot,
+      capability:'shot_video_generation',media:{adapter:'suanli_h3_video',video:{duration_seconds:6,prompt:'运动',visual_mode:'text',visual_inputs:[],suanli_settings:{seed:17}}},
+      output:{required_artifact_types:['shot_video'],content_type:'video/mp4',relative_path:'episodes/episode-1/clip.mp4',review_stage:'visual_review'},
+    }};
+    const reportResult=vi.fn();
+    const deps={claimNextTask:async()=>task,execute,reportResult,verifyAssetRoot:async()=>{},verifyArtifacts:async()=>{},actualCostCents:0};
+    await runMediaTask(deps);
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({media:{adapter:'suanli_h3_video',wanVideo:expect.objectContaining({durationSeconds:6,visualInputs:[],visualMode:'text',suanliSettings:{seed:17}})}}));
+    execute.mockClear();
+    task.inputSnapshot.media.video.suanli_settings.seed=-1;
+    await runMediaTask(deps);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("没有 ready 任务时保持空闲，不调用执行器", async () => {
     const execute = vi.fn();
     const reportResult = vi.fn();

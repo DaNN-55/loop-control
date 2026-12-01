@@ -2,6 +2,8 @@ import {isConnectionId} from "./runtimeEvidence.js";
 import type {ProductionVisualSource} from '../reviews/productionScript.js';
 import {shotCompositionLayouts,type ShotCompositionLayout} from '../shotComposition.js';
 import type {FrozenVideoVisualInput} from '../videoVisualInputs.js';
+import {suanliVideoSettingsProblem,type SuanliVideoSettings} from '../suanliVideoSettings.js';
+import {suanliDecodedMediaLimit} from './suanliVideoEndpoint.js';
 import {wanVideoModel,wanVideoParameters,defaultWanModelSettings} from '../wanVideoModels.js';
 import {isVideoProvider, videoAdapters, videoProviders,minimaxVideoResolution} from "./videoProviderCatalog.js";
 import{openChatCutProjectPath}from"./openchatcutPaths.js";
@@ -148,7 +150,7 @@ export interface WorkerTaskPackageInput {
     attempt: number;
     budgetLimitCents: number;
     maxAttempts: number;
-    provider: "codex" | "volcengine_tts" | "pexels" | "ffmpeg" | "freesound" | "openchatcut" | "openai" | "whisperx" | "bailian" | "volcengine" | "minimax" | "kling";
+    provider: "codex" | "volcengine_tts" | "pexels" | "ffmpeg" | "freesound" | "openchatcut" | "openai" | "whisperx" | "bailian" | "volcengine" | "minimax" | "kling" | "suanli";
     model: string;
     promptVersion: string;
   };
@@ -204,7 +206,7 @@ export interface WorkerTaskPackageInput {
     shot: StoryboardShotManifest;
   };
   media?:
-    | { adapter: "wan_video" | "seedance_video" | "minimax_video" | "kling_video"; wanVideo: { candidateOnly?:boolean;resolution?:string;settings?:import('../videoGenerationSettings.js').WanGenerationSettings;composition?:import('../videoGenerationSettings.js').FirstFrameComposition;firstFrame?: ArtifactManifest; visualInputs?: FrozenVideoVisualInput[]; visualMode?: string; referenceRatio?:VideoOutputRatio; prompt: string; durationSeconds: number; imageMime?: string } }
+    | { adapter: "wan_video" | "seedance_video" | "suanli_h3_video" | "minimax_video" | "kling_video"; wanVideo: { candidateOnly?:boolean;resolution?:string;suanliSettings?:SuanliVideoSettings;settings?:import('../videoGenerationSettings.js').WanGenerationSettings;composition?:import('../videoGenerationSettings.js').FirstFrameComposition;firstFrame?: ArtifactManifest; visualInputs?: FrozenVideoVisualInput[]; visualMode?: string; referenceRatio?:VideoOutputRatio; prompt: string; durationSeconds: number; imageMime?: string } }
     | {
       adapter: "volcengine_tts";
       narration: {
@@ -492,6 +494,13 @@ export function createWorkerTaskPackage(input: WorkerTaskPackageInput): WorkerTa
     if(input.task.provider==='minimax')minimaxVideoResolution(input.task.model,video.resolution??'768P');
     if(input.task.provider==='bailian')wanVideoParameters(input.task.model,video.durationSeconds,video.settings??defaultWanModelSettings(input.task.model));
     if(video.referenceRatio!==undefined&&!videoOutputRatios.includes(video.referenceRatio))throw Error('参考视频输出比例无效。');
+     if(input.task.provider==='suanli'){
+       const {minDuration,maxDuration}=videoProviders.suanli;
+       if(video.durationSeconds<minDuration||video.durationSeconds>maxDuration)throw Error('共绩 H3 视频时长不在允许范围内。');
+       const problem=suanliVideoSettingsProblem(video.suanliSettings);
+       if(problem)throw Error(problem);
+       if(video.suanliSettings?.referenceImageSize!==undefined&&video.visualMode!=='references')throw Error('参考图尺寸仅适用于参考素材模式。');
+     }else if(video.suanliSettings!==undefined)throw Error('当前视频适配器不支持共绩 H3 参数。');
     if(video.visualInputs){
       const choice=registeredAdapters.productionChoices().find(entry=>entry.provider===input.task.provider&&entry.adapter===input.media?.adapter);
       const mode=choice?.videoGenerationModes?.[input.task.model]?.find(entry=>entry.id===video.visualMode);
@@ -500,7 +509,8 @@ export function createWorkerTaskPackage(input: WorkerTaskPackageInput): WorkerTa
       if(problem)throw new Error(problem);
     }
     const frames=video.visualInputs??(video.firstFrame?[video.firstFrame]:[]);
-    if(!frames.length)throw new Error('视频任务缺少冻结画面输入。');
+    if(!frames.length&&!(input.task.provider==='suanli'&&video.visualMode==='text'&&video.visualInputs))throw new Error('视频任务缺少冻结画面输入。');
+     if(input.task.provider==='suanli'&&frames.reduce((bytes,frame)=>bytes+frame.fileSize,0)>suanliDecodedMediaLimit)throw Error('共绩 H3 素材总大小不能超过 40 MiB。');
     for(const frame of frames){
       assertArtifactManifest(frame);
       if(!input.inputArtifacts.some(artifact=>artifact.relativePath===frame.relativePath&&artifact.sha256===frame.sha256&&artifact.fileSize===frame.fileSize))

@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { registeredAdapters } from "./registeredAdapters";
+import { suanliVideoModel } from "./videoProviderCatalog";
 
 describe("registered adapters", () => {
+  it('registers Suanli modes and keeps five seconds as the default',()=>{
+    const choice=registeredAdapters.productionChoices().find(entry=>entry.capability==='video'&&entry.provider==='suanli')!;
+    const modes=choice.videoGenerationModes![suanliVideoModel];
+    expect(modes.map(mode=>mode.id)).toEqual(['first-frame','last-frame','keyframes','text','references']);
+    expect(choice.constraints.durationSeconds).toEqual({min:4,max:15,integer:true,default:5});
+    expect(modes[4]).toMatchObject({referenceVideoSource:'local',allowVideoSourceAudio:true,maxReferences:12,maxInputBytes:40*1024*1024,
+      inputs:{referenceImages:{max:9},referenceVideos:{max:3,maxBytes:20*1024*1024,mimeTypes:['video/mp4']},referenceAudios:{max:3,maxBytes:10*1024*1024}}});
+  });
   it("接受现有数据库编排器产生的审核渲染 v4 预设", () => {
     expect(registeredAdapters.resolve({ capability: "review_rendering", provider: "openchatcut", model: "openchatcut@0.2.14", preset: "review-render-v4" }).kind).toBe("registered");
   });

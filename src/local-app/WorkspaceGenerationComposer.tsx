@@ -16,23 +16,24 @@ export function WorkspaceComposerSetting({label,summary,open,onOpenChange,disabl
  </DialogTrigger>;
 }
 
-export function WorkspaceGenerationComposer({kind,operation='generate',disabled,reference,prompt,model,settings,submit,onMaterial,onFiles,children,activity}:{kind:'image'|'video';operation?:'generate'|'search';disabled?:boolean;reference:ReactNode;prompt:ReactNode;model:ReactNode;settings:ReactNode;submit:ReactNode;onMaterial:(id:string)=>void;onFiles:(files:File[])=>void;children?:ReactNode;activity?:ReactNode}){
+export function WorkspaceGenerationComposer({kind,operation='generate',disabled,allowReferenceAudio=false,reference,prompt,model,settings,submit,onMaterial,onFiles,children,activity}:{kind:'image'|'video';operation?:'generate'|'search';disabled?:boolean;allowReferenceAudio?:boolean;reference:ReactNode;prompt:ReactNode;model:ReactNode;settings:ReactNode;submit:ReactNode;onMaterial:(id:string)=>void;onFiles:(files:File[])=>void;children?:ReactNode;activity?:ReactNode}){
  const shelf=useWorkspaceMaterialSelection(),[over,setOver]=useState(false);
- return <div className="workspace-generation-shell"><div className="workspace-generation-composer" data-kind={kind} data-operation={operation} data-drag-over={over||undefined} aria-label={operation==='search'?uiText("视频检索输入框"):kind==='image'?uiText("图片生成输入框"):uiText("视频生成输入框")}
+ const acceptsMaterial=(type?:string)=>type==='image'||kind==='video'&&(type==='video'||allowReferenceAudio&&type==='audio');
+ return <div className="workspace-generation-shell">{activity}<div className="workspace-generation-composer" data-kind={kind} data-operation={operation} data-drag-over={over||undefined} aria-label={operation==='search'?uiText("视频检索输入框"):kind==='image'?uiText("图片生成输入框"):uiText("视频生成输入框")}
   onDragOver={event=>{
    if(operation==='search'||disabled||!Array.from(event.dataTransfer.types??[]).some(type=>type===workspaceMaterialDragType||type==='Files'))return;
-   const material=shelf?.materials.find(m=>m.id===shelf.draggingId),accept=event.dataTransfer.types.includes('Files')||material&&(kind==='video'?['image','video'].includes(material.material_type):material.material_type==='image');
+   const material=shelf?.materials.find(m=>m.id===shelf.draggingId),accept=event.dataTransfer.types.includes('Files')||acceptsMaterial(material?.material_type);
    event.preventDefault();event.dataTransfer.dropEffect=accept?'copy':'none';setOver(!!accept);
   }} onDragLeave={event=>{if(!(event.relatedTarget instanceof Node)||!event.currentTarget.contains(event.relatedTarget))setOver(false);}}
   onDrop={event=>{
    setOver(false);if(operation==='search'||disabled||event.defaultPrevented)return;
    const id=event.dataTransfer.getData(workspaceMaterialDragType),material=shelf?.materials.find(m=>m.id===id);
-   if(material&&(kind==='video'?['image','video'].includes(material.material_type):material.material_type==='image')){event.preventDefault();onMaterial(id);shelf?.select('');}
+   if(acceptsMaterial(material?.material_type)){event.preventDefault();onMaterial(id);shelf?.select('');}
    else if(event.dataTransfer.files?.length){event.preventDefault();onFiles([...event.dataTransfer.files]);}
   }}>
   <div className="workspace-composer-input"><div className="workspace-composer-reference">{reference}</div>
   <div className="workspace-composer-prompt">{prompt}</div></div>
   <div className="workspace-composer-toolbar"><span className="workspace-composer-kind">{operation==='search'?<Search size={14}/>:kind==='image'?<ImageIcon size={14}/>:<Video size={14}/>} {operation==='search'?uiText("视频检索"):kind==='image'?uiText("图片生成"):uiText("视频生成")}</span>{model}{settings}<div className="workspace-composer-submit">{submit}</div></div>
   {children}
- </div>{activity}</div>;
+ </div></div>;
 }

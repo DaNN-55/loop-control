@@ -3,6 +3,7 @@ import {artifactManifest,requiredString,requiredPositiveNumber,requiredNonNegati
 // Current media execution, validation, progress and fenced result reporting.
 import {NativePublicationUnknownError} from '../orchestration/workerOutcome.js';
 import type {FrozenVideoVisualInput} from '../videoVisualInputs.js';
+import {suanliVideoSettingsProblem,type SuanliVideoSettings} from '../suanliVideoSettings.js';
 import {videoAdapters} from "./videoProviderCatalog.js";
 import {
   createWorkerTaskPackage,
@@ -29,7 +30,7 @@ export interface ClaimedWorkerTask {
   attempt: number;
   budgetLimitCents: number;
   maxAttempts: number;
-  provider: "codex" | "volcengine_tts" | "pexels" | "ffmpeg" | "freesound" | "openchatcut" | "openai" | "whisperx" | "bailian" | "volcengine" | "minimax" | "kling";
+  provider: "codex" | "volcengine_tts" | "pexels" | "ffmpeg" | "freesound" | "openchatcut" | "openai" | "whisperx" | "bailian" | "volcengine" | "minimax" | "kling" | "suanli";
   model: string;
   promptVersion: string;
   episodeId: string;
@@ -350,7 +351,13 @@ function media(snapshot: Record<string, unknown>): WorkerTaskPackageInput["media
     if(!isRecord(video))throw new Error('缺少冻结视频配置。');
     const advanced=Array.isArray(video.visual_inputs);
     if(!advanced&&!isRecord(video.first_frame))throw new Error('视频镜头缺少冻结首帧。');
-    return { adapter: value.adapter as "wan_video" | "seedance_video" | "minimax_video" | "kling_video", wanVideo: { ...(video.candidate_only===true?{candidateOnly:true}:{}),...(value.adapter==='minimax_video'&&video.resolution!=null?{resolution:requiredString(video.resolution,'缺少 MiniMax 分辨率。')} :{}),settings:video.settings as import('../videoGenerationSettings.js').WanGenerationSettings,composition:video.composition as import('../videoGenerationSettings.js').FirstFrameComposition,...(advanced?{visualInputs:video.visual_inputs as FrozenVideoVisualInput[],visualMode:requiredString(video.visual_mode,'缺少视频生成模式。'),...(video.reference_ratio!=null?{referenceRatio:video.reference_ratio as import('../videoVisualInputs.js').VideoOutputRatio}:{})}:{firstFrame:video.first_frame as unknown as ArtifactManifest,imageMime:requiredString(video.image_mime,'缺少首帧 MIME。')}), prompt: requiredString(video.prompt, "缺少视频提示词。"), durationSeconds: requiredPositiveNumber(video.duration_seconds, "缺少视频时长。") } };
+    const suanliSettings=video.suanli_settings;
+    if(suanliSettings!==undefined){
+      if(value.adapter!=='suanli_h3_video')throw Error('当前视频适配器不支持共绩 H3 参数。');
+      const problem=suanliVideoSettingsProblem(suanliSettings);
+      if(problem)throw Error(problem);
+    }
+    return { adapter: value.adapter as "wan_video" | "seedance_video" | "suanli_h3_video" | "minimax_video" | "kling_video", wanVideo: { ...(video.candidate_only===true?{candidateOnly:true}:{}),...(suanliSettings!==undefined?{suanliSettings:suanliSettings as SuanliVideoSettings}:{}),...(value.adapter==='minimax_video'&&video.resolution!=null?{resolution:requiredString(video.resolution,'缺少 MiniMax 分辨率。')} :{}),settings:video.settings as import('../videoGenerationSettings.js').WanGenerationSettings,composition:video.composition as import('../videoGenerationSettings.js').FirstFrameComposition,...(advanced?{visualInputs:video.visual_inputs as FrozenVideoVisualInput[],visualMode:requiredString(video.visual_mode,'缺少视频生成模式。'),...(video.reference_ratio!=null?{referenceRatio:video.reference_ratio as import('../videoVisualInputs.js').VideoOutputRatio}:{})}:{firstFrame:video.first_frame as unknown as ArtifactManifest,imageMime:requiredString(video.image_mime,'缺少首帧 MIME。')}), prompt: requiredString(video.prompt, "缺少视频提示词。"), durationSeconds: requiredPositiveNumber(video.duration_seconds, "缺少视频时长。") } };
   }
   if (value.adapter === "pexels_video") {
     // Older snapshots retain b_roll; new snapshots store one neutral video payload.

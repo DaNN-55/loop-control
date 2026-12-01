@@ -41,6 +41,7 @@ export interface StoryboardVideoSettings {
  durationSeconds?:number;
  videoSettings?:WanGenerationSettings;
  videoResolution?:string;
+ suanliSettings?:import('./suanliVideoSettings.js').SuanliVideoSettings;
  firstFrameFit?:'contain'|'cover';
  videoMode?:string;
  reservationCents?:number;

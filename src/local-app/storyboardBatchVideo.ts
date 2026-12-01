@@ -1,11 +1,13 @@
 import {randomUUID} from 'node:crypto';
+import {readWorkspaceCutFrameBindings} from './workspaceCutFrame.js';
 import type {PoolClient} from 'pg';
 import {definiteStoryboardFailure,latestStoryboardTask,type StoryboardBatchFailure,type StoryboardBatchItem,type StoryboardVideoDraft,type StoryboardVideoSettings} from '../storyboardBatch.js';
 import type {OpenChatCutProject} from '../worker/openchatcutProject.js';
 import {workspaceCandidateTarget} from '../workspaceCandidates.js';
 import {resolveWorkspaceMainVoice} from '../workspaceAudio.js';
+import {suanliVideoSettingsProblem} from '../suanliVideoSettings.js';
 import {defaultWanModelSettings} from '../wanVideoModels.js';
-import {videoVisualInputLabels} from '../videoVisualInputs.js';
+import {workspaceVideoCallSummary} from './workspaceVideoCallSummary.js';
 import {registeredAdapters} from '../worker/registeredAdapters.js';
 import {canonicalFingerprint as digest,ConfigurationError} from './configurationCommands.js';
 import type {InputRuntime} from './episodeCommands.js';
@@ -40,6 +42,7 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
  const tasks=await readWorkspaceVisualTasks(c,row);
  const candidates=await readWorkspaceVisualCandidates(c,row,project,root);
  const templates=await readWorkspaceTemplateInputs(c,root,row);
+ const cutFrames=await readWorkspaceCutFrameBindings(c,root,row,project);
  const chosenImages=(await c.query<{target_item_id:string;candidate_id:string}>(
   'SELECT target_item_id,candidate_id FROM local_identity.workspace_visual_image_choices WHERE workspace_id=$1',[row.id])).rows;
  const {policy}=(await c.query(`SELECT b.policy FROM public.episodes e JOIN public.account_blueprint_versions b ON b.id=e.blueprint_version_id WHERE e.id=$1`,[row.episode_id])).rows[0];
@@ -77,6 +80,8 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
   const selection=draft&&Object.hasOwn(draft,'selection')?draft.selection:sharedSelection;
   if(!selection)return skip('请先选择视频生成连接与模型');
   const provider=selection.provider;
+   // Serial shots must be reviewed individually instead of substituting an old image.
+   if(Object.hasOwn(cutFrames,shotId))return skip(cutFrames[shotId].stale?'上一镜切出帧已变化，请重新取帧并确认。':'本镜使用上一镜切出帧，请进入本镜单独核对并生成。');
   const sharedSettingsApply=!request.common?.selection||request.common.selection.provider===provider&&request.common.selection.model===selection.model;
   const sameModel=previous?.selection?.provider===provider&&previous?.selection?.model===selection.model;
   const commonWan=(sharedSettingsApply?request.common?.videoSettings:undefined)??(sameModel?previous?.videoSettings:undefined);
@@ -85,7 +90,7 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
   if([customWan,...(provider==='bailian'?[commonWan]:[])].some(settings=>settings!==undefined&&(!settings||typeof settings!=='object'||Array.isArray(settings))))return skip('视频参数无效或不适用于当前模型。');
   const videoSettings=wantWan?(provider==='bailian'?{...defaultWanModelSettings(selection.model??''),...commonWan,...customWan}:customWan):undefined;
   const modes=registeredAdapters.productionChoices().find(choice=>choice.capability==='video'&&choice.provider===selection.provider&&choice.adapter===selection.adapter)?.videoGenerationModes?.[selection.model??''];
-  const mode=draft?.videoMode??(draft?.firstFrameMaterialRevisionId===undefined?modes?.find(mode=>mode.id===request.common?.videoMode)?.id:undefined);
+  const mode=draft?.videoMode??(draft?.firstFrameMaterialRevisionId===undefined?modes?.find(mode=>mode.id===(request.common?.videoMode??(sameModel?previous?.videoMode:undefined)))?.id:undefined);
   const advanced=mode!==undefined&&mode!=='first-frame';
   const chosenId=chosenImages.find(image=>image.target_item_id===item.id)?.candidate_id;
   const shotImages=candidates.filter(candidate=>candidate.targetItemId===item.id&&candidate.kind==='image');
@@ -93,9 +98,13 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
   const adoptedImage=shotImages.find(candidate=>candidate.status==='adopted'&&candidate.relativePath===item.src);
   const materialId=draft?.firstFrameMaterialRevisionId??chosenImage?.materialRevisionId??adoptedImage?.materialRevisionId??(clip.source?.kind==='image'?clip.source.materialRevisionId:clip.image?.materialRevisionId)??(template?.visual?.material?.type==='image'?template.visual.material.id:undefined);
   if(!advanced&&!materialId)return skip('缺少首帧图片');
-  const visualInputs=draft?.visualInputs??(materialId?[{role:mode==='references'?'referenceImages':'firstFrame',materialRevisionId:materialId}]:[]);
+  const visualInputs=draft?.visualInputs??(sameModel&&previous?.videoMode===mode?previous?.visualInputs:undefined)??(materialId&&!['text','last-frame'].includes(mode??'')?[{role:mode==='references'?'referenceImages':'firstFrame',materialRevisionId:materialId}]:[]);
   const fit=!advanced||visualInputs.some(input=>input.role==='firstFrame')?draft?.firstFrameFit??request.common?.firstFrameFit:undefined;
   const resolution=draft?.videoResolution??(sharedSettingsApply?request.common?.videoResolution:undefined)??(sameModel?previous?.videoResolution:undefined);
+  const commonH3=provider==='suanli'?(sharedSettingsApply?request.common?.suanliSettings:undefined)??(sameModel?previous?.suanliSettings:undefined):undefined;
+  if([commonH3,draft?.suanliSettings].some(value=>value!==undefined&&suanliVideoSettingsProblem(value)))return skip('共绩 H3 视频参数无效。');
+  const suanliSettings=commonH3!==undefined||draft?.suanliSettings!==undefined?{...commonH3,...draft?.suanliSettings}:undefined;
+  if(suanliSettings&&mode!=='references'&&draft?.suanliSettings?.referenceImageSize===undefined)delete suanliSettings.referenceImageSize;
   const data={
    targetItemId:item.id,prompt,selection,
    ...(draft?.promptReferences!==undefined?{promptReferences:draft.promptReferences}:{}),
@@ -103,13 +112,15 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
    ...(fit!==undefined?{firstFrameFit:fit}:{}),
    durationSeconds:draft?.durationSeconds??request.common?.durationSeconds??(sameModel?previous?.durationSeconds:undefined)??Number(item.durationInFrames)/timeline.fps,
    ...(videoSettings!==undefined?{videoSettings}:{}),
+   ...(suanliSettings!==undefined?{suanliSettings}:{}),
    ...(draft?.videoResolution!==undefined||provider==='minimax'&&resolution!==undefined?{videoResolution:resolution}:{}),
    reservationCents:draft?.reservationCents??template?.videoReservationCents??request.common?.reservationCents,
   };
   if(typeof data.durationSeconds!=='number'||!Number.isFinite(data.durationSeconds))return skip('视频生成时长无效。');
   try{
    const resolved=await resolveWorkspaceVideoRequest(c,root,row,project,data,'batch');
-   const {visual,targetSeconds,providerSeconds,actualPrompt,videoResolution,videoSettings}=resolved;
+   const {targetSeconds,providerSeconds}=resolved;
+   const summary=workspaceVideoCallSummary(resolved,Number(item.durationInFrames)/timeline.fps,data.firstFrameFit);
    const {estimate}=await estimateWorkspaceVideoCall(c,resolved);
    const reservationCents=data.reservationCents??estimate.suggestedCents;
    if(!Number.isSafeInteger(reservationCents)||reservationCents<estimate.minimumCents||reservationCents>estimate.maximumCents)return skip(`本次费用预留须为 ¥${(estimate.minimumCents/100).toFixed(2)}～¥${(estimate.maximumCents/100).toFixed(2)}。`);
@@ -117,16 +128,10 @@ export async function resolveStoryboardVideo(c:PoolClient,root:string,row:Produc
    const pending=candidates.some(candidate=>candidate.shotId===shotId&&candidate.kind==='video'&&candidate.status==='available');
    const reason=existing?'已有可用视频':pending?'已有未采用视频候选':undefined;
    const state=reason&&!request.retryFailures&&!request.regenerateShotIds.includes(shotId)?'regenerate':'ready';
-   const {selection,connection,choice}=resolved.resolved;
-   const parameters=[`镜头 ${Number(targetSeconds.toFixed(2))} 秒`,`服务请求 ${providerSeconds} 秒`,visual.mode.label];
-   if(fit)parameters.push(fit==='cover'?'首帧居中裁切':'完整保留首帧');
-   if(videoResolution)parameters.push(videoResolution);
-   if(videoSettings&&typeof videoSettings==='object'&&'resolution' in videoSettings)parameters.push(String(videoSettings.resolution));
-   const inputs=visual.frozen.map((input,index)=>visual.mode.characterOrder?`character${index+1} · ${input.name}`:visual.advanced?`${videoVisualInputLabels[input.role]} · ${input.name}`:input.name);
+   const {selection}=resolved.resolved;
    return{
-    review:{...base,text:actualPrompt,state,...(reason&&state==='regenerate'?{reason}:{}),targetSeconds,providerSeconds,summary:{
-     kind:'视频生成',target:shotId,provider:selection.provider,model:selection.model??choice.label,
-     connection:connection?`${connection.name} · v${connection.version}`:'本地',parameters,inputs,prompt:actualPrompt,reservationCents,estimate,
+    review:{...base,text:summary.prompt,state,...(reason&&state==='regenerate'?{reason}:{}),targetSeconds,providerSeconds,summary:{
+     kind:'视频生成',target:shotId,...summary,reservationCents,estimate,
     }},
     ...(state==='ready'?{frozen:{data:{...data,selection,reservationCents},request:resolved,...(prior?{retryOfTaskId:prior.taskId}:{}),target:{...workspaceCandidateTarget(item),width:timeline.width,height:timeline.height}}}:{}),
    };

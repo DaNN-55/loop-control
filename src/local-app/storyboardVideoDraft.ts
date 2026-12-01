@@ -3,11 +3,12 @@ import type {ProductionSelection} from '../productionSelection';
 import type {StoryboardVideoDraft,StoryboardVideoSettings} from '../storyboardBatch';
 import type {PromptReferenceBinding} from '../promptReferences';
 import type {VideoGenerationMode,VideoVisualInputSelection} from '../videoVisualInputs';
+import type {SuanliVideoSettings} from '../suanliVideoSettings';
 import {defaultWanSettings} from '../videoGenerationSettings';
 import {defaultWanModelSettings,wanReferenceModel} from '../wanVideoModels';
 import {firstFrameVideoMode,registeredAdapters} from '../worker/registeredAdapters';
 import {resolveVideoInputs,type VideoInputDraft,type VideoInputMaterial} from './WorkspaceVideoInputs';
-import {episodeVisualDefaults,restoreVisualDraft,type VisualDefaultOverrides} from './workspaceVisualDefaults';
+import {episodeVisualDefaults,restoreVisualDraft,suanliSettingFields,type VisualDefaultOverrides} from './workspaceVisualDefaults';
 
 interface VideoDraftFields {
  videoPrompt?:string;
@@ -15,6 +16,7 @@ interface VideoDraftFields {
  defaultOverrides?:VisualDefaultOverrides;
  videoSelection?:ProductionSelection|null;
  videoSettings?:StoryboardVideoSettings['videoSettings'];
+ suanliSettings?:SuanliVideoSettings;
  firstFrameFit?:'contain'|'cover';
  videoResolution?:string;
  duration?:string;
@@ -24,10 +26,24 @@ interface VideoDraftFields {
  videoInputIds?:string[];
  videoInputs?:VideoInputDraft;
  referenceVideoSources?:Record<string,string>;
+ referenceVideoSourceAudio?:Record<string,boolean>;
 }
 
 export function videoDraftIds(draft:VideoDraftFields){
- return draft.videoInputIds??[draft.firstFrame,...draft.videoInputs?.lastFrame??[],...draft.videoInputs?.referenceImages??[],...draft.videoInputs?.referenceVideos??[]].filter((id):id is string=>!!id);
+ return draft.videoInputIds??[draft.firstFrame,...draft.videoInputs?.lastFrame??[],...draft.videoInputs?.referenceImages??[],...draft.videoInputs?.referenceVideos??[],...draft.videoInputs?.referenceAudios??[]].filter((id):id is string=>!!id);
+}
+
+export function suanliSettingsForMode(settings:SuanliVideoSettings|undefined,mode:string):SuanliVideoSettings|undefined{
+ const active=Object.fromEntries(suanliSettingFields.flatMap(key=>settings?.[key]===undefined||key==='referenceImageSize'&&mode!=='references'?[]:[[key,settings[key]]])) as SuanliVideoSettings;
+ return Object.keys(active).length?active:undefined;
+}
+
+export function submittedVideoDraftInputs(draft:VideoDraftFields,mode:VideoGenerationMode,inputs:ReturnType<typeof resolveVideoInputs>):VideoVisualInputSelection[]{
+ return inputs.flatMap(({id,role,reason})=>role&&!reason?[{
+  role,materialRevisionId:id,
+  ...((role==='referenceVideos'&&mode.referenceVideoSource!=='local'||role==='referenceImages'&&mode.referenceImageSource)?{source:draft.referenceVideoSources?.[id]?.trim()||undefined}:{}),
+  ...(role==='referenceVideos'&&mode.allowVideoSourceAudio&&draft.referenceVideoSourceAudio?.[id]?{includeSourceAudio:true}:{}),
+ }]:[]);
 }
 
 export function storyboardVideoDraftInputs(draft:VideoDraftFields,videoMode:VideoGenerationMode,submittedVideoInputs:VideoVisualInputSelection[],baseline:{prompt:string;duration:string;firstFrame:string}):StoryboardVideoDraft['inputs']{
@@ -35,11 +51,12 @@ export function storyboardVideoDraftInputs(draft:VideoDraftFields,videoMode:Vide
  const advanced=videoMode.id!=='first-frame';
  const ids=videoDraftIds(draft);
  const hasOwnInputs=draft.videoInputIds!==undefined||draft.videoInputs!==undefined||overrides.includes('videoModeId')||!!draft.firstFrame&&draft.firstFrame!==baseline.firstFrame;
- const tokens=new Set(draft.videoPrompt?.match(/@(图片|视频)[1-9]\d*/g)??[]);
+ const tokens=new Set(draft.videoPrompt?.match(/@(图片|视频|音频)[1-9]\d*/g)??[]);
  const references=(draft.promptReferences??[]).filter(binding=>tokens.has(binding.token));
  const videoSettings=draft.videoSelection?.model===wanReferenceModel?{...draft.videoSettings,audio:true,promptExtend:false}:draft.videoSettings;
  const settings=Object.fromEntries(Object.entries(videoSettings??{}).filter(([key,value])=>key==='negativePrompt'?!!value:overrides.some(field=>field===`videoSettings.${key}`)));
  const provider=draft.videoSelection?.provider;
+ const suanliSettings=provider==='suanli'?suanliSettingsForMode(Object.fromEntries(suanliSettingFields.filter(key=>overrides.includes(`suanliSettings.${key}`)).map(key=>[key,draft.suanliSettings?.[key]])),videoMode.id):undefined;
  return {
   ...(draft.videoPrompt?.trim()&&draft.videoPrompt!==baseline.prompt?{prompt:draft.videoPrompt}:{}),
   ...(references.length?{promptReferences:references}:{}),
@@ -49,6 +66,7 @@ export function storyboardVideoDraftInputs(draft:VideoDraftFields,videoMode:Vide
   ...(overrides.includes('firstFrameFit')&&(!advanced||submittedVideoInputs.some(entry=>entry.role==='firstFrame'))?{firstFrameFit:draft.firstFrameFit}:{}),
   ...(provider==='bailian'&&Object.keys(settings).length?{videoSettings:settings}:{}),
   ...(provider==='minimax'&&overrides.includes('videoResolution')?{videoResolution:draft.videoResolution}:{}),
+  ...(suanliSettings?{suanliSettings}:{}),
  };
 }
 
@@ -84,9 +102,7 @@ export function readStoryboardVideoDraft(workspace:ProductionWorkspace,shotId:st
   const choice=registeredAdapters.productionChoices().find(choice=>choice.capability==='video'&&choice.mode==='generation'&&choice.provider===selected?.provider&&choice.adapter===selected.adapter);
   const modes=choice?.videoGenerationModes?.[selected?.model??'']??[firstFrameVideoMode(choice?.constraints.firstFrame)];
   const mode=modes.find(mode=>mode.id===(overrides.includes('videoModeId')?form.videoModeId:common.videoMode))??modes[0];
-  const visualInputs=resolveVideoInputs(mode,videoDraftIds(form),materials).flatMap(({id,role,reason})=>role&&!reason?[{
-   role,materialRevisionId:id,...((role==='referenceVideos'||role==='referenceImages'&&mode.referenceImageSource)?{source:form.referenceVideoSources?.[id]?.trim()||undefined}:{}),
-  }]:[]);
+  const visualInputs=submittedVideoDraftInputs(form,mode,resolveVideoInputs(mode,videoDraftIds(form),materials));
   const inputs=storyboardVideoDraftInputs({...form,videoSelection:selected},mode,visualInputs,{prompt,firstFrame,duration});
   if(Object.keys(inputs).length)return {shotId,targetItemId,preparationRevisionId,inputs};
  }catch{/* Malformed local draft data cannot author a paid request. */}

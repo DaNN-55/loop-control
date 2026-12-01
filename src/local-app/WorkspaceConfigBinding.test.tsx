@@ -23,11 +23,11 @@ const referenceUiCases=[
  ...openAiImageModels.map(model=>({provider:'openai',model,kind:'image' as const,mode:'images',video:false})),
  ...[...Object.entries(videoProviders).flatMap(([provider,p])=>p.models.map(model=>({provider,model}))),...Object.keys(wanVideoModels).map(model=>({provider:'bailian',model}))].flatMap(({provider,model})=>{
   const modes=registeredAdapters.productionChoices().find(choice=>choice.provider===provider&&choice.capability==='video')?.videoGenerationModes?.[model]??[firstFrameVideoMode()];
-  return modes.map(mode=>({provider,model,kind:'video' as const,mode:mode.id,video:!!mode.inputs.referenceVideos}));
+  return modes.filter(mode=>Object.keys(mode.inputs).length>0).map(mode=>({provider,model,kind:'video' as const,mode:mode.id,video:!!mode.inputs.referenceVideos}));
  }),
 ];
 it.each(referenceUiCases)('$model $mode: actual prompt insertion submits its exact material binding',async({provider,model,kind,mode,video:useVideo})=>{
- const duration=provider==='bailian'?wanVideoModels[model].durations[0]:4;
+ const duration=provider==='bailian'?wanVideoModels[model].durations[0]:provider==='suanli'?5:4;
  const {command}=setup(provider,model,kind,{videoInputIds:mode==='keyframes'?[image.id,tail.id]:useVideo?[image.id,video.id]:[image.id],videoModeId:mode,duration:String(duration),referenceVideoSources:{[image.id]:'https://media.example.com/image.png',[video.id]:'https://media.example.com/reference.mp4'}});
  await waitFor(()=>expect(screen.getByRole('button',{name:kind==='image'?'图片连接与模型':'视频连接与模型'}).textContent).toContain(model));
  const token=useVideo?'@视频1':'@图片1',materialRevisionId=useVideo?video.id:image.id;

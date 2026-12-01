@@ -1,3 +1,4 @@
+import {suanliVideoCredential} from '../worker/suanliVideoEndpoint.js';
 import {LocalPublicationRequests} from './workspacePublicationRequests.js';
 import {createPublicationReader,type PublicationReader} from './workspacePublicationProvider.js';
 import {LocalScriptStudioRequests} from './scriptStudioRequests.js';
@@ -51,6 +52,9 @@ export function parseConnectionCommand(body:Record<string,unknown>){
  if(metadata.provider!==undefined&&!connectionProviders.includes(metadata.provider))throw new ConfigurationError(410,'此服务未登记或已停用；历史记录保留。');
  if(metadata.provider==='minimax'&&(command==='create'||command==='rotate')){
   try{metadata.region=minimaxCredential(secret).region;}catch{invalid('MiniMax API Key 或所属站点无效。');}
+ }
+ if(metadata.provider==='suanli'&&(command==='create'||command==='rotate')){
+  try{metadata.instanceOrigin=suanliVideoCredential(secret).origin;}catch(error){invalid((error as Error).message);}
  }
  if(command==='region'){
   if(!Object.hasOwn(minimaxEndpoints,metadata.region))invalid('MiniMax 所属站点无效。');
@@ -235,9 +239,15 @@ export class LocalConnections {
     c.lastVerificationAt=last?.created_at??null;
     c.inFlightTasks=activityByConnection.get(c.id)??{queued:0,running:0};
     c.last_verification_detail=current?.secretState==='unbound'?'本机密钥未绑定，请显式重新录入。':this.store.mode!=='keychain'?'测试未开始：本机 Keychain 未启用。':this.probe.mode!=='live'?'测试未开始：当前仅配置模拟验证。':last?.status==='retryable'&&c.status==='verified'?'本次测试暂不可用；上次有效验证资格保留，生产前仍须检查。':c.status==='verified'?'已验证；运行时仍检查密钥可用性。':'需要在本机重新验证。';}
-   const verificationByProvider=Object.fromEntries(['volcengine','minimax','kling','bailian','pexels','freesound','openai','deepseek','volcengine_tts'].map(provider=>[provider,this.probe.verificationStatus?.(provider)??{available:this.networkAvailable,detail:this.networkAvailable?'可测试连接。':'在线验证未启用。'}]));
+   const verificationByProvider=Object.fromEntries(connectionProviders.map(provider=>[provider,this.probe.verificationStatus?.(provider)??{available:this.networkAvailable,detail:this.networkAvailable?'可测试连接。':'在线验证未启用。'}]));
    const enabledModels=Object.fromEntries((await client.query('SELECT connection_id,enabled_models FROM local_identity.connection_model_settings')).rows.map(r=>[r.connection_id,r.enabled_models]));
-   return {serviceCatalog:buildProductionServiceCatalog({connections,versions:localVersions,externalReady,executionByProvider,executionByAdapter,executionIssues,enabledModels}),connections,versions:localVersions,pending,capabilities:{billing:this.store.mode==='keychain',secrets:this.store.mode,verification:this.probe.mode,externalReady,networkAvailable:this.networkAvailable,verificationByProvider,verificationAvailable:Object.values(verificationByProvider).some(status=>status.available)}};
+   const serviceCatalog=buildProductionServiceCatalog({connections,versions:localVersions,externalReady,executionByProvider,executionByAdapter,executionIssues,enabledModels});
+    const video=serviceCatalog.groups.find(group=>group.capability==='video');
+    const source=video?.services.find(service=>service.adapter==='suanli_h3_video'&&service.executable&&service.models.includes('MiniMax-H3-Turbo'));
+    if(source&&(await client.query('SELECT local_identity.owner_has_suanli_pool() enabled')).rows[0]?.enabled){
+     video!.services.push({...source,id:'suanli-pool',routing:'suanli-pool',label:'共绩 H3 实例池',connectionId:null,connectionName:null,connectionVersionId:null,connectionVersion:null,models:['MiniMax-H3-Turbo']});
+    }
+    return {serviceCatalog,connections,versions:localVersions,pending,capabilities:{billing:this.store.mode==='keychain',secrets:this.store.mode,verification:this.probe.mode,externalReady,networkAvailable:this.networkAvailable,verificationByProvider,verificationAvailable:Object.values(verificationByProvider).some(status=>status.available)}};
   });
  }
  async command(session:OwnerSession,body:Record<string,unknown>){

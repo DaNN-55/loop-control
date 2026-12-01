@@ -20,6 +20,41 @@ it('inherits new episode defaults on a previously visited shot while retaining i
  expect(screen.getByRole('textbox',{name:'图片提示词'})).toHaveProperty('value','乙镜头独有提示词');fireEvent.click(screen.getByRole('button',{name:'图片规格'}));expect(screen.getByRole('combobox',{name:'图片质量'})).toHaveProperty('value','high');expect(command).not.toHaveBeenCalled();
 });
 
+it('keeps a requested pool route in the shot draft without promoting it to episode defaults',async()=>{
+ const model='MiniMax-H3-Turbo';
+ const poolSelection={capability:'video',provider:'suanli',adapter:'suanli_h3_video',model,routing:'suanli-pool'};
+ const manualSelection={capability:'video',provider:'suanli',adapter:'suanli_h3_video',model,connectionVersionId:'h3-manual'};
+ const h3={id:'h3-manual',...manualSelection,models:[model],connectionName:'手动实例',connectionVersion:1,mode:'generation',executable:true,constraints:{durationSeconds:{min:4,max:15,integer:true,default:5}},videoGenerationModes:{[model]:[{id:'first-frame',label:'首帧生成',inputs:{firstFrame:{min:1,max:1}}},{id:'text',label:'纯文本生成',inputs:{}}]}};
+ const pool={...h3,id:'suanli-pool',routing:'suanli-pool',connectionName:null,connectionVersionId:null,connectionVersion:null};
+ const w={...workspace,visualTargets:workspace.clips.map(clip=>({targetItemId:clip.itemId,voiceMode:'none' as const,durationSeconds:5,providerDurationSeconds:5,minimumSeconds:4,maximumSeconds:15}))};
+ const request=vi.fn(async(_command:string,_data:unknown)=>w);
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({workspace:w,serviceCatalog:{groups:[{capability:'video',services:[pool,h3]}]}})));
+ const mountShot=(shot:string)=>render(<WorkspaceVisualPreparation workspace={w} selectedShotId={shot} materials={[]} command={request} onChange={()=>{}}/>);
+ const openVideo=()=>{fireEvent.click(screen.getByRole('tab',{name:'视频'}));fireEvent.click(screen.getByRole('button',{name:'AI 生成'}));};
+ const a=mountShot('shot-a');openVideo();
+ const picker=screen.getByRole('button',{name:'视频连接与模型'});
+ fireEvent.click(picker);
+ const pooled=await screen.findByRole('menuitemradio',{name:`${model} · 共绩算力池自动调度`});
+ expect(pooled.getAttribute('aria-checked')).toBe('false');
+ expect(screen.getByRole('menuitemradio',{name:model})).toBeTruthy();
+ expect(request).not.toHaveBeenCalled();
+ fireEvent.click(pooled);
+ expect(picker.textContent).toContain('共绩算力池自动调度');
+ fireEvent.click(screen.getByRole('button',{name:'关闭视频规格'}));
+ fireEvent.click(screen.getByRole('button',{name:'画面输入模式'}));
+ fireEvent.click(screen.getByRole('button',{name:'纯文本生成'}));
+ fireEvent.click(screen.getByRole('button',{name:'关闭画面输入模式'}));
+ fireEvent.change(screen.getByRole('textbox',{name:'画面动作'}),{target:{value:'沿街向前推进'}});
+ expect(JSON.parse(sessionStorage.getItem(`loop-visual-draft:${w.id}:a`)!).videoSelection).toEqual(poolSelection);
+ expect(JSON.parse(localStorage.getItem(`loop-video-default:${w.id}`)??'{}').videoSelection).toBeUndefined();
+ fireEvent.click(screen.getByRole('button',{name:'生成视频'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith('requestWorkspaceVisualCandidate',expect.objectContaining({selection:poolSelection,videoMode:'text',visualInputs:[]})));
+ a.unmount();const b=mountShot('shot-b');openVideo();
+ expect(screen.getByRole('button',{name:'视频连接与模型'}).textContent).not.toContain('共绩算力池自动调度');
+ b.unmount();mountShot('shot-a');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'视频连接与模型'}).textContent).toContain('共绩算力池自动调度'));
+});
+
 it('updates another mounted visual instance of the same shot without replacing its explicit parameter override',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({workspace,serviceCatalog:{groups:[{capability:'image',services:[service]}]}})));
  const w={...workspace,clips:workspace.clips.map(c=>({...c,shotId:'shared'}))};

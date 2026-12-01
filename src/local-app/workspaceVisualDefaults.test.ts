@@ -42,3 +42,15 @@ it('keeps independent visual-instance overrides while the episode default change
  expect(restoreVisualDraft(base(),a,{settings:{count:2}},{}).settings.count).toBe(4);
  expect(restoreVisualDraft(base(),b,{settings:{count:2}},{}).settings.count).toBe(2);
 });
+
+
+it('inherits H3 settings per field and preserves explicit random seed and mute after reload',()=>{
+ const original={...base(),suanliSettings:{}},inherited={suanliSettings:{seed:7,steps:4,width:768,includeAudio:true}};
+ const prior=restoreVisualDraft(original,null,{},inherited);
+ const edited=recordVisualDefaultEdits(prior,{...prior,suanliSettings:{...prior.suanliSettings,seed:null,includeAudio:false}});
+ const changed=updatedVisualDefaults(prior,edited,{suanliSettings:{seed:8,steps:8,width:832}},'video');
+ expect(JSON.parse(JSON.stringify(changed)).suanliSettings).toEqual({seed:null,steps:8,width:832,includeAudio:false});
+ const restored=restoreVisualDraft(original,JSON.parse(JSON.stringify(edited)),{},{suanliSettings:{seed:9,steps:8,width:832,includeAudio:true}});
+ expect(JSON.parse(JSON.stringify(restored.suanliSettings))).toEqual({seed:null,steps:8,width:832,includeAudio:false});
+ expect(restored.defaultOverrides.fields).toEqual(['suanliSettings.seed','suanliSettings.includeAudio']);
+});

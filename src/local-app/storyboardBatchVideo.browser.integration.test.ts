@@ -56,7 +56,7 @@ it.skipIf(!enabled)('adopts a voice, reviews a video draft, adopts the generated
   await browser.cli('find','text',f.selections.video.model,'click','--exact');
   await browser.click('核对视频生成');
   await browser.cli('wait','--text','核对批量视频');
-  for(const visible of [draft,'来自草稿','站台黄伞.png','雨伞故事受控video','镜头 2.5 秒','服务请求 4 秒','费用预留'])expect(await reviewText()).toContain(visible);
+  for(const visible of [draft,'来自草稿','站台黄伞.png','雨伞故事受控video','当前剪辑','服务请求 4 秒','首帧生成','费用预留'])expect(await reviewText()).toContain(visible);
   await browser.cli('press','Escape');
   await browser.wait("!document.querySelector('dialog[open]')");
   expect(await browser.evaluate("document.querySelector('textarea[aria-label=画面动作]').value")).toBe(draft);

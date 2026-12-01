@@ -1,4 +1,6 @@
 import {observeProductionRequest} from './productionMetricWrites.js';
+import {suanliCapabilityPath} from '../worker/suanliVideoEndpoint.js';
+import {videoEndpoint} from '../worker/officialVideoProvider.js';
 import {videoProviders,minimaxEndpoints} from '../worker/videoProviderCatalog.js';
 import {PexelsVideoError} from '../worker/pexelsVideos.js';
 import {VideoGenerationError} from '../worker/videoGenerationError.js';
@@ -47,7 +49,7 @@ export async function executeNativeMedia(pool:Pool,config:NativeMediaConfigurati
  const ports=external?await narrationPorts(config?.mode==='local'?undefined:config,configuredGeneration):undefined;
  const resolve=async(ref:string|undefined,provider:string,adapter:string)=>{
   if(!ports||!ref)throw new SecretStoreError('unavailable');
-  try{const r=(await pool.query('SELECT * FROM local_identity.input_media_connection($1,$2,$3,$4)',[fence.p_task_id,fence.p_attempt,fence.p_lease_token,ref])).rows[0];if(!r||r.provider!==provider||r.adapter!==adapter)throw Error();return await ports.store.get(r.secret_ref);}catch{throw new SecretStoreError('unavailable');}
+  try{const r=(await pool.query('SELECT * FROM local_identity.input_media_connection($1,$2,$3,$4)',[fence.p_task_id,fence.p_attempt,fence.p_lease_token,ref])).rows[0];if(!r||r.provider!==provider||r.adapter!==adapter)throw Error();const secret=await ports.store.get(r.secret_ref);if(provider==='suanli'&&videoEndpoint('suanli',secret)!==r.endpoint)throw Error('共绩地址与冻结连接不一致。');return secret;}catch{throw new SecretStoreError('unavailable');}
  };
  try{
   let output:string;
@@ -71,13 +73,17 @@ export async function executeNativeMedia(pool:Pool,config:NativeMediaConfigurati
     videoTaskId:()=>providerTaskId
    }):undefined;
    const observeVideo:NonNullable<typeof ports>['fetcher']=async(input,init)=>{
-    const queryOriginal=providerTaskId&&videoProvider&&config?.mode==='live'&&(init?.method??'GET')==='GET';
+    const url=new URL(input);
+     if(videoProvider==='suanli'&&(init?.method??'GET')==='GET'&&url.pathname+url.search===suanliCapabilityPath){
+      return (configuredVideo??ports?.fetcher??denied)(input,init);
+     }
+     const queryOriginal=providerTaskId&&videoProvider&&config?.mode==='live'&&(init?.method??'GET')==='GET';
     const fetcher=configuredVideo&&(workspaceVideoReserved||queryOriginal)?configuredVideo:
      queryOriginal?createVideoContinuationFetcher(config.network,videoProvider,providerTaskId!):configuredSearch??ports?.fetcher??denied;
     // Classification stores no URL or body; the existing fetcher owns validation.
-    const endpoint=videoProvider==='bailian'?'https://dashscope.aliyuncs.com':videoProvider?videoProviders[videoProvider].endpoint:undefined;
-    const origin=new URL(String(input)).origin;
-    const operation=videoProvider?((init?.method??'GET').toUpperCase()==='POST'?'create':origin===new URL(endpoint!).origin||videoProvider==='minimax'&&origin===new URL(minimaxEndpoints.cn).origin?'poll':'download'):null;
+    const endpoint=videoProvider==='bailian'?'https://dashscope.aliyuncs.com':videoProvider==='suanli'?videoEndpoint('suanli',secret!):videoProvider?videoProviders[videoProvider].endpoint:undefined;
+    const origin=url.origin;
+    const operation=videoProvider?((init?.method??'GET').toUpperCase()==='POST'?'create':videoProvider==='suanli'&&url.pathname.endsWith('/result')?'download':origin===new URL(endpoint!).origin||videoProvider==='minimax'&&origin===new URL(minimaxEndpoints.cn).origin?'poll':'download'):null;
     const response=await (operation?observeProductionRequest(pool,fence,operation,()=>fetcher(input,init)):fetcher(input,init));
     if(videoProvider&&init?.method==='POST'&&response.status>=400&&response.status<500&&response.status!==408){
      await pool.query('SELECT local_identity.record_workspace_visual_submission($1,$2,$3,$4)',[fence.p_task_id,fence.p_attempt,fence.p_lease_token,'rejected']);

@@ -1,8 +1,9 @@
 // @vitest-environment node
 import {expect,it} from 'vitest';
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import type {ClaimedTaskRow} from '../orchestration/workerDispatch';
+import {createWorkerTaskConsumer,type ClaimedTaskRow} from '../orchestration/workerDispatch';
 import {runWorkspaceDeliveryProcess} from './workspaceDelivery.fixture';
 import {storyE2eFixture} from './storyE2e.fixture';
 import {nativeWorkerPort} from './workerDatabase';
@@ -12,6 +13,8 @@ const migrations=[
  'db/current/228-storyboard-batch-video.sql','db/current/229-storyboard-batch-queued-reservations.sql',
  'db/current/230-storyboard-batch-images.sql','db/current/231-storyboard-batch-image-dispatch-target.sql',
  'db/current/232-worker-generation-scheduling.sql',
+ 'db/current/233-worker-video-capacity.sql',
+ 'db/current/234-worker-image-capacity.sql',
 ];
 type Fixture=Awaited<ReturnType<typeof storyE2eFixture>>;
 
@@ -53,6 +56,83 @@ async function submit(f:Fixture,kind:string,shotIds:string[],common:Record<strin
 }
 const speech=(f:Fixture)=>({selection:f.selections.speech,voice:'zh_female_vv_uranus_bigtts',languageCode:'zh-CN',speakingRate:1});
 const claim=(worker:ReturnType<Fixture['workerPool']>)=>nativeWorkerPort(worker).rpc('claim_next_worker_task',{p_task_id:null,p_worker_capacity:4}) as Promise<ClaimedTaskRow[]>;
+
+it.skipIf(!enabled)('runs five GPT Image tasks, queues the sixth, and fills the freed slot',async()=>{
+ const f=await storyE2eFixture({migrations});
+ const worker=f.workerPool();
+ try{
+  await f.c.query('UPDATE public.worker_scheduler_settings SET capacity=8');
+  await enableRoutes(f);
+  await f.c.query("UPDATE public.worker_generation_routes SET capacity=5 WHERE provider='openai'");
+  let w=await f.read();
+  while(w.clips.length<6)w=await f.ok(f.send('editWorkspaceStructure',{operation:{kind:'insert',afterShotId:w.clips.at(-1)!.shotId,text:'晨光从窗户照进安静的房间'}}));
+  const images=await submit(f,'image',w.clips.map(clip=>clip.shotId),{selection:f.selections.image},w.clips.map(clip=>({
+   shotId:clip.shotId,targetItemId:clip.itemId,preparationRevisionId:w.preparationRevisionId,
+   prompt:'晨光从窗户照进安静的房间',
+  })));
+  const poll=()=>nativeWorkerPort(worker).rpc('claim_next_worker_task',{p_task_id:null,p_worker_capacity:8}) as Promise<ClaimedTaskRow[]>;
+  const initial=(await Promise.all(Array.from({length:6},poll))).flat();
+  expect(initial).toHaveLength(2);
+  await f.c.query("INSERT INTO public.worker_resource_ceilings(resource_key,capacity) VALUES('generation:image',5)");
+  const additional=(await Promise.all(Array.from({length:6},poll))).flat();
+  const active=[...initial,...additional];
+  expect(active).toHaveLength(5);
+  expect(active.every(task=>images.includes(task.task_id)&&task.provider==='openai')).toBe(true);
+  expect(await poll()).toEqual([]);
+  const execute=(task:ClaimedTaskRow)=>runWorkspaceDeliveryProcess(f,task,{mountPath:f.volume.mountPath,media:{mode:'controlled',modulePath:join(f.root,'story-provider.mjs')}});
+  const [finished,...remaining]=active;
+  const result=await execute(finished);
+  expect(result.status).toBe('completed');
+  const waiting=images.find(id=>!active.some(task=>task.task_id===id));
+  const replacement=await poll();
+  expect(replacement.map(task=>task.task_id)).toEqual([waiting]);
+  const completed=await Promise.all([...remaining,...replacement].map(execute));
+  expect(completed.map(task=>task.status)).toEqual(Array(5).fill('completed'));
+  const submissions=(await readFile(f.submissions,'utf8')).trim().split('\n');
+  expect(submissions).toHaveLength(6);
+  expect(submissions.every(line=>new URL(JSON.parse(line).url).hostname==='api.openai.com')).toBe(true);
+ }finally{await worker.end();await f.close();}
+},90000);
+
+it.skipIf(!enabled).each(['wan-only','mixed'] as const)('shares five video slots in %s mode and keeps two image slots available',async mode=>{
+ const f=await storyE2eFixture({migrations});
+ const worker=f.workerPool();
+ const claimed:ClaimedTaskRow[]=[];
+ let finish=()=>{};
+ const execution=new Promise<void>(resolve=>{finish=resolve;});
+ const consumer=createWorkerTaskConsumer({projectRoot:process.cwd(),database:nativeWorkerPort(worker),concurrency:8,environment:{}},{
+  prepare:async()=>{},execute:async task=>{claimed.push(task);await execution;},
+ },()=>{});
+ try{
+  await f.c.query('UPDATE public.worker_scheduler_settings SET capacity=8');
+  await enableRoutes(f);
+  await f.c.query("UPDATE public.worker_generation_routes SET capacity=5 WHERE provider IN ('bailian','minimax')");
+  let w=await f.read();
+  while(w.clips.length<6)w=await f.ok(f.send('editWorkspaceStructure',{operation:{kind:'insert',afterShotId:w.clips.at(-1)!.shotId,text:'并发测试镜头'}}));
+  for(const clip of w.clips)await f.ok(f.send('setWorkspaceNarrationEnabled',{clipId:clip.id,enabled:false,voiceMode:'none'}));
+  const enqueue=async(name:'wan'|'minimax',start:number,end?:number)=>{
+   const selection=await addControlledVideo(f,name);
+   const current=await f.read(),picked=current.clips.slice(start,end);
+   return submit(f,'video',picked.map(clip=>clip.shotId),{selection,durationSeconds:5},picked.map(clip=>({
+    shotId:clip.shotId,targetItemId:clip.itemId,preparationRevisionId:current.preparationRevisionId,
+    inputs:{firstFrameMaterialRevisionId:f.materials.first.id,prompt:'测试并发，固定首帧'},
+   })));
+  };
+  const video=mode==='wan-only'?await enqueue('wan',0):[...await enqueue('wan',0,3),...await enqueue('minimax',3)];
+  const images=await submit(f,'image',w.clips.slice(0,2).map(clip=>clip.shotId),{selection:f.selections.image});
+  await consumer.scan();
+  expect(claimed.filter(task=>video.includes(task.task_id))).toHaveLength(2);
+  expect(claimed.filter(task=>images.includes(task.task_id))).toHaveLength(2);
+  await f.c.query("INSERT INTO public.worker_resource_ceilings(resource_key,capacity) VALUES('generation:video',5)");
+  await consumer.scan();
+  expect(claimed).toHaveLength(7);
+  const videos=claimed.filter(task=>video.includes(task.task_id));
+  expect(videos).toHaveLength(5);
+  expect(new Set(videos.map(task=>task.provider))).toEqual(new Set(mode==='wan-only'?['bailian']:['bailian','minimax']));
+  await consumer.scan();
+  expect(claimed).toHaveLength(7);
+ }finally{finish();await consumer.settled();await worker.end();await f.close();}
+},90000);
 
 it.skipIf(!enabled).each([['seedance','seedance'],['seedance','kling'],['wan','minimax']] as const)('claims %s + %s video and uses both image slots in the real database scheduler',async (left,right)=>{
  const f=await storyE2eFixture({migrations});

@@ -1,5 +1,7 @@
 const imagePaths=['imageSelection','settings.size','settings.quality','settings.count','imageBrief.framing','imageBrief.crop','imageBrief.captionSpace'] as const;
-const videoPaths=['videoSelection','videoSettings.resolution','videoSettings.audio','videoSettings.promptExtend','videoSettings.shotType','videoSettings.watermark','videoSettings.seed','videoResolution','firstFrameFit','videoModeId'] as const;
+export const suanliSettingFields=['width','height','frames','seed','sampler','scheduler','steps','denoise','loraStrength','shiftVideo','shiftAudio','fps','referenceImageSize','includeAudio'] as const;
+const suanliPaths=suanliSettingFields.map(field=>`suanliSettings.${field}` as const);
+const videoPaths=['videoSelection','videoSettings.resolution','videoSettings.audio','videoSettings.promptExtend','videoSettings.shotType','videoSettings.watermark','videoSettings.seed','videoResolution','firstFrameFit','videoModeId',...suanliPaths] as const;
 const paths=[...imagePaths,...videoPaths];
 type DefaultPath=typeof paths[number];
 export interface VisualDefaultOverrides {version:1;fields:DefaultPath[]}

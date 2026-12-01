@@ -13,6 +13,8 @@ import {assertRuntimeRelease,readPreparedRuntimeRelease,type RuntimeRelease} fro
 import type {ClaimedTaskRow} from '../orchestration/workerDispatch.js';
 import {NativePublicationUnknownError,isNativePublicationUnknownMessage} from '../orchestration/workerOutcome.js';
 import{assertNarrationReady,type NativeNarrationConfiguration}from'./narrationWorker.js';
+import {configuredKeychainStore} from './keychainStore.js';
+import {withSuanliPoolClaim} from './suanliPoolWorker.js';
 export interface NativeWorkerConfiguration {
  projectRoot:string;runtimeRelease?:RuntimeRelease;database:PoolConfig;mediaRoot:string;mountPath:string;minimumFreeBytes:number;
  applicationDatabase:Pick<PoolConfig,'host'|'port'|'database'>;
@@ -36,7 +38,15 @@ export async function startNativeWorkerService(config:NativeWorkerConfiguration)
   try{await assertNativeWorkerDatabase(pool,config.database.database!,Boolean(config.narration),Boolean(config.media));}catch{throw new ConfigurationError(503,'Worker数据库连接或身份检查失败，请检查本机Worker配置。');}
  };
  await ready().catch(async e=>{await pool.end();throw e;});
- const database={async plan(scope:Parameters<typeof port.plan>[0]){await ready();return port.plan(scope);},async rpc(name:string,args:Record<string,unknown>){if(name==='claim_next_worker_task')await ready();return port.rpc(name,args);}};
+ const media=config.media;
+ // Admission checks are read-only and scoped to enrolled gateway origins;
+ // paid requests still use the existing per-call execution fences.
+ const claimPort=media?.mode==='live'&&media.workspaceGenerationFromConnections&&media.keychain.approved
+  ?withSuanliPoolClaim(port,pool,configuredKeychainStore(media.keychain),(url,init)=>{
+   const signal=init?.signal?AbortSignal.any([init.signal,controller.signal]):controller.signal;
+   return fetch(url,{...init,signal});
+  }):port;
+ const database={async plan(scope:Parameters<typeof port.plan>[0]){await ready();return port.plan(scope);},async rpc(name:string,args:Record<string,unknown>){if(name==='claim_next_worker_task')await ready();return claimPort.rpc(name,args);}};
  async function execute(task:ClaimedTaskRow){
   await ready();
   return new Promise((resolve,reject)=>{

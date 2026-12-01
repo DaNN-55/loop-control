@@ -6,3 +6,8 @@ export class VideoGenerationError extends Error {
   this.code=outcome==='not_sent'?'VIDEO_REQUEST_NOT_SENT':outcome==='rejected'?'VIDEO_PROVIDER_REJECTED':outcome==='terminal_failed'?'VIDEO_PROVIDER_TERMINAL_FAILURE':'VIDEO_GENERATION_FAILED';
  }
 }
+
+export class VideoStatusQueryInterruptedError extends VideoGenerationError {
+ override readonly code='VIDEO_STATUS_QUERY_INTERRUPTED';
+ constructor(message:string,options?:ErrorOptions){super(message,'accepted',options);}
+}

@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {WorkspaceVisualPreparation} from './WorkspaceVisualPreparation';
+import {WorkspaceGenerationComposer} from './WorkspaceGenerationComposer';
 import type {ProductionWorkspace} from '../productionWorkspace';
 import type {WorkspaceVisualTask} from '../workspaceVisualCandidates';
 
@@ -12,7 +13,7 @@ const initial={id:'activity-workspace',episodeId:'activity-episode',revision:1,c
 const task={id:'candidate',taskId:'task',targetItemId:'target',kind:'image',status:'running',error:null,provider:'openai',model:'gpt-image-2',createdAt:new Date().toISOString(),submissionOutcome:'started'} as WorkspaceVisualTask;
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
-it('shows the actual submission and active task below the composer, removes it on completion, and preserves the request parameters',async()=>{
+it('shows the actual submission and active task above the composer, removes it on completion, and preserves the request parameters',async()=>{
  let current=initial,change!:(w:ProductionWorkspace)=>void,finish!:(w:ProductionWorkspace)=>void;
  sessionStorage.setItem('loop-visual-draft:activity-workspace:target',JSON.stringify({tab:'image',origin:{image:'generate',video:'material'},settings,imagePrompt:'完整保留原输入',references:[]}));
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({workspace:current,serviceCatalog:{groups:[{capability:'image',services:[service]}]}})));
@@ -26,6 +27,8 @@ it('shows the actual submission and active task below the composer, removes it o
  expect(command).toHaveBeenCalledWith('requestWorkspaceImageCandidates',expect.objectContaining({selection,settings,prompt:'完整保留原输入',targetItemId:'target',referenceMaterialRevisionIds:[]}));
  await act(async()=>{current={...initial,visualTasks:[task]};finish(current);});
  const bar=view.container.querySelector('.workspace-generation-activity');
+ expect(bar?.nextElementSibling?.classList.contains('workspace-generation-composer')).toBe(true);
+ expect(screen.queryByRole('button',{name:'收起任务提示'})).toBeNull();
  expect(bar?.querySelector('[role=progressbar]')?.getAttribute('aria-valuetext')).toBe('等待供应商返回图片');
  expect(bar?.querySelector('img')?.getAttribute('src')).toBe('/brand/models/openai.svg');
  expect(screen.queryByText('正在准备生成请求')).toBeNull();
@@ -51,4 +54,10 @@ it('keeps failed and unknown results in the existing diagnostic and recovery pre
  expect(screen.getByRole('button',{name:'重新生成'})).toBeTruthy();
  expect(screen.getByRole('button',{name:'刷新核对结果'})).toBeTruthy();
  expect(view.container.querySelector('.workspace-generation-activity')).toBeNull();
+});
+
+it.each(['image','video'] as const)('places %s activity before the composer',kind=>{
+ const {container}=render(<WorkspaceGenerationComposer kind={kind} activity={<div data-testid="activity"/>} prompt={<textarea/>} reference={null} model={null} settings={null} submit={null} onMaterial={()=>{}} onFiles={()=>{}}/>);
+ expect(container.querySelector('.workspace-generation-shell')?.firstElementChild).toBe(screen.getByTestId('activity'));
+ expect(screen.getByTestId('activity').nextElementSibling?.className).toBe('workspace-generation-composer');
 });

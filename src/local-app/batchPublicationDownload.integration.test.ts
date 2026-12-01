@@ -25,7 +25,9 @@ async function browserDownload(f:Fixture,secondId:string,expected:Buffer){
  });
  const session='batch-publication-'+randomUUID().slice(0,8);
  const browser=async(...args:string[])=>(await promisify(execFile)('agent-browser',['--session',session,...args],{timeout:30000})).stdout;
- const open=()=>browser('find','role','button','click','--name','下载发布 ZIP','--exact');
+ const openMenu=()=>browser('find','role','button','click','--name','批量操作','--exact');
+ const openZip=()=>browser('find','role','menuitem','click','--name','下载发布 ZIP','--exact');
+ const open=async()=>{await openMenu();await openZip();};
  try{
   await ui.listen();
   await browser('open',`http://127.0.0.1:${(ui.httpServer!.address() as AddressInfo).port}/?view=episodes`);
@@ -33,14 +35,16 @@ async function browserDownload(f:Fixture,secondId:string,expected:Buffer){
   await browser('wait','--text','四步制作 T02 验收');
   const first=()=>browser('find','role','checkbox','check','--name','选择 四步制作 T02 验收','--exact');
   const second=()=>browser('find','role','checkbox','check','--name','选择 四步制作 Ｔ０２ 验收','--exact');
-  const zipVisible="Array.from(document.querySelectorAll('.episode-batch-selection-actions button')).some(button=>button.textContent.trim()==='下载发布 ZIP')";
   await first();
-  expect(await browser('eval',zipVisible)).toContain('false');
+  await openMenu();
+  expect(await browser('snapshot')).not.toContain('下载发布 ZIP');
+  await browser('press','Escape');
   await f.c.query("UPDATE public.episodes SET stage='production_completed' WHERE id=$1",[secondId]);
   await browser('reload');
   await browser('wait','--text','四步制作 Ｔ０２ 验收');
   await first();
   await second();
+  expect(await browser('snapshot')).not.toContain('下载发布 ZIP');
   await open();
   await browser('wait','--text','可下载 1 张');
   await browser('press','Escape');
@@ -49,7 +53,10 @@ async function browserDownload(f:Fixture,secondId:string,expected:Buffer){
   await browser('wait','--text','四步制作 Ｔ０２ 验收');
   await first();
   await second();
-  await open();
+  await openMenu();
+  const menu=await browser('eval',`Array.from(document.querySelectorAll('[role=menu] :is(.episode-batch-action-heading,[role=menuitem])'),item=>({label:item.textContent.trim(),icon:!!item.querySelector('svg')}))`);
+  expect(JSON.parse(menu)).toEqual(['调整','调整系列','归档','下载发布 ZIP','移入回收站'].map(label=>({label,icon:false})));
+  await openZip();
   await browser('wait','--text','可下载 2 张');
   const preview=await browser('snapshot');
   expect(preview).toContain('没有已保存的发布文案。');
@@ -58,7 +65,7 @@ async function browserDownload(f:Fixture,secondId:string,expected:Buffer){
   await browser('download','dialog a[download]',path);
   expect(await readFile(path)).toEqual(expected);
   await browser('press','Escape');
-  expect(await browser('eval',"document.activeElement.textContent.trim()")).toContain('下载发布 ZIP');
+  expect(await browser('eval',"document.activeElement.textContent.trim()")).toContain('批量操作');
   await browser('set','viewport','390','844');
   await open();
   await browser('wait','--text','可下载 2 张');

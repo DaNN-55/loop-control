@@ -83,7 +83,7 @@ function requestData(data:Record<string,unknown>):BatchRequest{
   return {kind:'image',shotIds,regenerateShotIds,...retry,drafts:drafts as StoryboardImageDraft[],common:data.common as StoryboardImageSettings|undefined};
  }
  if(data.kind==='video'){
-  const settings=['selection','durationSeconds','videoSettings','videoResolution','reservationCents','firstFrameFit','videoMode'];
+  const settings=['selection','durationSeconds','videoSettings','videoResolution','suanliSettings','reservationCents','firstFrameFit','videoMode'];
   const keys=[...settings,'prompt','promptReferences','firstFrameMaterialRevisionId','visualInputs'];
   if(data.common!==undefined&&!hasOnlyKeys(data.common,settings))return invalid();
   for(const d of drafts){

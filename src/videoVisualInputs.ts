@@ -1,7 +1,7 @@
-export type VideoVisualInputRole = 'firstFrame' | 'lastFrame' | 'referenceImages' | 'referenceVideos';
-export const videoVisualInputRoles = ['firstFrame','lastFrame','referenceImages','referenceVideos'] as const;
+export const videoVisualInputRoles = ['firstFrame','lastFrame','referenceImages','referenceVideos','referenceAudios'] as const;
+export type VideoVisualInputRole = typeof videoVisualInputRoles[number];
 export const videoVisualInputLabels: Record<VideoVisualInputRole,string> = {
- firstFrame:'首帧',lastFrame:'尾帧',referenceImages:'参考图',referenceVideos:'参考视频',
+ firstFrame:'首帧',lastFrame:'尾帧',referenceImages:'参考图',referenceVideos:'参考视频',referenceAudios:'参考音频',
 };
 export interface VideoVisualInputLimit {
  max: number;
@@ -14,9 +14,12 @@ export interface VideoGenerationMode {
  label: string;
  allowAssetVideoSource?: boolean;
  allowInlineMp4?: boolean;
+ referenceVideoSource?: 'local';
+ allowVideoSourceAudio?: boolean;
  referenceImageSource?: 'https';
  characterOrder?: boolean;
  maxReferences?: number;
+ maxInputBytes?: number;
  maxImagesWithVideo?: number;
  videoSeconds?: {min:number;max:number};
  inputs: Partial<Record<VideoVisualInputRole, VideoVisualInputLimit>>;
@@ -25,6 +28,8 @@ export interface VideoVisualInputSelection {
  role: VideoVisualInputRole;
  materialRevisionId: string;
  source?: string;
+ /** Use the same reference video's soundtrack as an additional conditioning input. */
+ includeSourceAudio?: boolean;
 }
 export interface FrozenVideoVisualInput extends VideoVisualInputSelection {
  artifactType: string;
@@ -53,7 +58,11 @@ export function isVideoReferenceSource(value:unknown):value is string {
 }
 
 export function videoVisualInputProblem(mode:VideoGenerationMode,entries:readonly VideoVisualInputSelection[]){
+ if(entries.some(entry=>!videoVisualInputRoles.includes(entry.role)))return '不支持的画面输入类型。';
  if(mode.maxReferences&&entries.length>mode.maxReferences)return `最多可提交 ${mode.maxReferences} 项参考素材。`;
+ if(entries.some(({role,includeSourceAudio})=>includeSourceAudio!==undefined&&
+  (typeof includeSourceAudio!=='boolean'||role!=='referenceVideos'||!mode.allowVideoSourceAudio)))
+  return '当前模式或素材不支持同时参考视频音轨。';
  if(mode.maxImagesWithVideo&&entries.some(entry=>entry.role==='referenceVideos')&&entries.filter(entry=>entry.role==='referenceImages').length>mode.maxImagesWithVideo)
   return `有参考视频时最多可提交 ${mode.maxImagesWithVideo} 张参考图。`;
  for(const role of videoVisualInputRoles){
@@ -63,15 +72,19 @@ export function videoVisualInputProblem(mode:VideoGenerationMode,entries:readonl
   if(role!=='referenceVideos'){
    if(role==='referenceImages'&&mode.referenceImageSource==='https'){
     if(selected.some(entry=>!isPublicMediaUrl(entry.source)))return '参考图需要可公开访问的 HTTPS 地址。';
-   }else if(selected.some(entry=>entry.source!==undefined))return '图片输入仅支持本期素材。';
+   }else if(selected.some(entry=>entry.source!==undefined))return role==='referenceAudios'?'参考音频仅支持本期素材。':'图片输入仅支持本期素材。';
    continue;
   }
-  const invalidSource=selected.some(({source})=>{
+  if(mode.referenceVideoSource==='local'){
+    if(selected.some(entry=>entry.source!==undefined))return '参考视频仅支持本期素材。';
+    continue;
+   }
+   const invalidSource=selected.some(({source})=>{
    if(source===undefined&&mode.allowInlineMp4)return false;
    return !isVideoReferenceSource(source)||(!mode.allowAssetVideoSource&&source.startsWith('asset:'));
   });
   if(invalidSource)return mode.allowAssetVideoSource?'参考视频需要有效的 HTTPS 地址或方舟素材 ID。':'参考视频需要可公开访问的 HTTPS 地址。';
  }
- if(!entries.length)return '请至少选择一项画面输入。';
+ if(!entries.length&&mode.id!=='text')return '请至少选择一项画面输入。';
  return null;
 }

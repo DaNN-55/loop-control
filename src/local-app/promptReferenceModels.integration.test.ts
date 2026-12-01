@@ -28,7 +28,7 @@ beforeAll(async()=>{
 });
 afterEach(()=>{seam.ports=undefined;});
 afterAll(async()=>{if(mediaRoot)await rm(mediaRoot,{recursive:true,force:true});});
-const videoCases=[...Object.entries(videoProviders).flatMap(([provider,p])=>p.models.map(model=>({provider:provider as VideoProvider|'bailian',model}))),...Object.keys(wanVideoModels).map(model=>({provider:'bailian' as const,model}))];
+const videoCases=[...Object.entries(videoProviders).filter(([provider])=>provider!=='suanli').flatMap(([provider,p])=>p.models.map(model=>({provider:provider as Exclude<VideoProvider,'suanli'>,model}))),...Object.keys(wanVideoModels).map(model=>({provider:'bailian' as const,model}))];
 
 it.skipIf(!enabled).each(videoCases)('$model: every mode carries bound mentions through HTTP, frozen queue, actual Worker and provider request',async({provider,model})=>{
  const f=await narrationFixture(undefined,undefined,{provider,model});try{

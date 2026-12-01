@@ -8,7 +8,9 @@ import {workspaceCaptionFields,type WorkspaceCaptionState} from './workspaceCapt
 export interface WorkspaceSource {materialRevisionId:string;relativePath:string;sha256:string;fileSize:number;kind:'video'|'image'|'audio'}
 export interface WorkspaceClip {voiceInput?:import('./workspaceVoiceInput.js').WorkspaceVoiceInput;renderPreferences?:import('./workspaceRenderPreferences.js').WorkspaceRenderPreferences;id:string;itemId:string;shotId:string;text:string;soundIntent?:string;source:WorkspaceSource|null;image?:{usage:'still'|'pan-zoom'|'ai-video';durationSeconds:number;providerDurationSeconds?:number;fit:'contain'|'cover';focusX:number;focusY:number;taskId?:string;materialRevisionId?:string}}
 export interface LegacyDraftInputs {version:'legacy-draft-inputs/v1';sourceSha256:string;shots:Array<{shotId:string;confirmationStatus:string;audioMode:string;materialRevisionId:string|null;audioTrackId:string|null;subtitleText:string;ttsText:string|null;ranges:Array<{startSeconds:number;endSeconds:number}>;composition:unknown}>;issues:Array<{shotId:string;kind:string}>}
+export interface WorkspaceCutFrameBinding {id:string;materialRevisionId:string;sourceShotId:string;frameIndex:number;stale:boolean;storagePath?:string;sha256?:string}
 export interface ProductionWorkspace {
+ cutFrameBindings?:Record<string,WorkspaceCutFrameBinding>;
  legacyVideoDraftBasisKnown?:boolean;
  templateInputs?:import('./workspaceTemplateInputs.js').WorkspaceTemplateInputs;
  coverInputs?:import('./workspaceCover.js').WorkspaceCoverInput[];
@@ -29,6 +31,8 @@ export const productionWorkspaceFields:Record<string,string[]>={
  adoptLegacyPlan:['episodeId','expectedScriptRevisionId','expectedPlanSha256'],
  prepareStoryboardBatch:['episodeId','workspaceId','expectedRevision','kind','shotIds','common','drafts','regenerateShotIds','retryFailures'],
  confirmStoryboardBatch:['episodeId','workspaceId','confirmationId','shotIds'],
+ previewWorkspaceCutFrame:['episodeId','workspaceId','expectedRevision','targetItemId','frameIndex'],
+ bindWorkspaceCutFrame:['episodeId','workspaceId','expectedRevision','targetItemId','fingerprint','frameIndex'],
  prepareWorkspaceCall:['episodeId','workspaceId','expectedRevision','callCommand','callData'],
  confirmWorkspaceCall:['episodeId','workspaceId','expectedRevision','confirmationId','reservationCents'],
  resumeWorkspaceEditing:['episodeId','workspaceId','expectedRevision','expectedScriptRevisionId','expectedProjectSha256'],

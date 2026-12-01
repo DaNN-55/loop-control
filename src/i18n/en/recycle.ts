@@ -1,5 +1,5 @@
 export const recycleMessages:Record<string,string>={
- '已用':'Used','清理规则说明':'Cleanup policy details',
+ '已用':'Used','清理规则说明':'Cleanup policy details','容量上限说明':'Storage limit details',
  '回收站生产单':'Recycled production orders',
  '离开输入框时自动保存。低于已用容量时，可能永久清理最早的符合条件的生产单。':'Saves when you leave the field. Setting a limit below current usage may permanently delete the oldest eligible orders.',
  '容量上限须以 0.1 GB 为单位。':'Enter a storage limit in increments of 0.1 GB.',

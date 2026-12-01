@@ -17,9 +17,11 @@ function isVideoModes(value:unknown):boolean{
  if(!isRecord(value))return false;
  return Object.values(value).every(modes=>Array.isArray(modes)&&modes.length>0&&modes.every((mode:unknown)=>{
   if(!isRecord(mode)||typeof mode.id!=='string'||!mode.id.trim()||typeof mode.label!=='string'||!mode.label.trim()||!isRecord(mode.inputs))return false;
-  for(const key of ['allowAssetVideoSource','allowInlineMp4','characterOrder'])if(mode[key]!==undefined&&typeof mode[key]!=='boolean')return false;
+  for(const key of ['allowAssetVideoSource','allowInlineMp4','allowVideoSourceAudio','characterOrder'])if(mode[key]!==undefined&&typeof mode[key]!=='boolean')return false;
   if(mode.referenceImageSource!==undefined&&mode.referenceImageSource!=='https')return false;
+  if(mode.referenceVideoSource!==undefined&&mode.referenceVideoSource!=='local')return false;
   for(const key of ['maxReferences','maxImagesWithVideo'])if(mode[key]!==undefined&&!isCount(mode[key]))return false;
+  if(mode.maxInputBytes!==undefined&&(!isCount(mode.maxInputBytes)||mode.maxInputBytes===0))return false;
   if(mode.videoSeconds!==undefined){
    const seconds=mode.videoSeconds;
    if(!isRecord(seconds)||typeof seconds.min!=='number'||!Number.isFinite(seconds.min)||seconds.min<0||typeof seconds.max!=='number'||!Number.isFinite(seconds.max)||seconds.max<seconds.min)return false;
