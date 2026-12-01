@@ -452,7 +452,7 @@ function VisualPreparationTarget(props:VisualPreparationProps&{targetItemId:stri
  useEffect(()=>{setRangeStart('');setRangeEnd('');setAcceptImpact(false);},[currentVideo?.id,currentVideo?.srcInFrame,currentVideo?.durationInFrames,currentVideo?.playbackRate]);
  const rangeStartSeconds=rangeStart===''?initialVideoIn:Number(rangeStart),rangeEndSeconds=rangeEnd===''?initialVideoOut:Number(rangeEnd);
  const videoAsset=currentVideo?props.project?.assets?.find(asset=>asset.id===currentVideo.sourceAssetId):undefined;
- const rangeDuration=currentVideo?(videoAsset?.durationInFrames??0)/timeline!.fps:candidate?.kind==='video'?candidate.durationSeconds:0;
+ const rangeDuration=videoAsset&&timeline?videoAsset.durationInFrames/timeline.fps:candidate?.kind==='video'?candidate.durationSeconds:0;
  const videoSource=candidate?.kind==='video'?url(candidate.relativePath,candidate.sha256):currentVideo&&props.currentVisualPath?url(props.currentVisualPath,props.currentVisualSha256):undefined;
  const selectedVideoDuration=tab==='video'&&videoSource?rangeEndSeconds-rangeStartSeconds:null;
  const rangeValid=tab!=='video'||!videoSource||rangeStartSeconds>=0&&Number.isFinite(selectedVideoDuration)&&selectedVideoDuration!>0&&rangeEndSeconds<=rangeDuration;
